@@ -1,0 +1,22 @@
+# LiveKit na VM atual (x86). As chaves NÃO ficam aqui: vêm de LIVEKIT_KEYS (ver livekit-nesta-vm.service).
+# O instalar-nesta-vm.sh troca __DOMINIO__, __GATEWAY__ e __IP__.
+port: 7880            # sinalização: só o Caddy (pela rede Docker) fala com ela; não é aberta para a internet
+bind_addresses:
+  - "__GATEWAY__"
+
+rtc:
+  tcp_port: 7881      # reserva quando o UDP é bloqueado
+  udp_port: 7882      # uma porta UDP só para todo o áudio/vídeo
+  # a VM está atrás do NAT da Oracle: anunciamos o IP público fixo (use_external_ip tentaria descobrir por STUN e escorrega para o IP privado)
+  use_external_ip: false
+  node_ip: __IP__
+
+# TURN embutido (UDP): ajuda quem está em rede difícil (celular, empresa) a conectar
+turn:
+  enabled: true
+  udp_port: 3478
+  domain: __DOMINIO__
+
+# Sala vazia some depois de 1 minuto
+room:
+  empty_timeout: 60

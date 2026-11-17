@@ -43,3 +43,11 @@ Duas abas do navegador e **um celular em rede de dados móveis** (não no mesmo 
 
 ## Voltar atrás
 Apague as três `MEDIA_PRIMARY_*` de `~/concord/concord.env` e reinicie o Concord. A voz volta a ser só pelo LiveKit Cloud, como antes.
+
+## Servidor de voz na VM atual (x86), sem esperar a A1
+Enquanto a A1 não sai, o LiveKit próprio roda na VM atual (instalado em 2026-11-17, quando o LiveKit Cloud estourou a cota de tráfego do mês: erro 429 "bandwidth usage exceeded").
+- **Instalar:** `bash instalar-nesta-vm.sh concord-hub.duckdns.org <ip-publico> 172.18.0.1` (usa `livekit-nesta-vm.yaml` e `livekit-nesta-vm.service`; binário linux_amd64 com checksum oficial; teto de memória de 320 MB).
+- **Sinalização:** o Caddy compartilhado repassa `https://concord-hub.duckdns.org/livekit/*` (sem o prefixo) para `172.18.0.1:7880`. Não precisa de DNS novo. O Concord usa `MEDIA_PRIMARY_URL=wss://concord-hub.duckdns.org/livekit`.
+- **Portas abertas ao mundo (Ubuntu e lista de segurança da Oracle):** TCP 7881, UDP 7882, UDP 3478. A 7880 só para a rede Docker (172.18.0.0/16).
+- **Atenção ao Caddyfile do app do casal:** o arquivo no disco (`~/jornada/deploy/Caddyfile`) tinha perdido o bloco do Concord (um `git pull` o trocou por outro arquivo; o contêiner em execução ainda via o antigo). Agora o arquivo do disco tem os dois blocos mais a rota `/livekit`. Se atualizar o app do casal, mantenha o bloco do `concord-hub.duckdns.org`. Backups: `Caddyfile.bak-pre-livekit-*` e `Caddyfile.efetivo-pre-livekit-*`.
+- **Voltar atrás:** apague as três `MEDIA_PRIMARY_*` de `~/concord/concord.env` e reinicie o Concord (volta só o LiveKit Cloud); `sudo systemctl disable --now livekit`; remova as três regras da lista de segurança (backup do estado anterior em `~/oci-backup/`).
