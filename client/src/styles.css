@@ -705,3 +705,11 @@ button, input, select, textarea { font-family: inherit; }
 .tile-btn.text { font-size: 12px; padding: 0 12px; }
 
 .voice-hint { margin: 0; font-size: 12px; }
+
+/* Volume e efeito de voz no quadro de cada pessoa */
+.person-voice { display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.person-volume { display: flex; align-items: center; gap: 6px; }
+.person-volume input[type="range"] { flex: 1; min-width: 0; margin: 0; }
+.person-mute { min-width: 32px; min-height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; font-size: 16px; line-height: 1; cursor: pointer; }
+.person-mute:hover { background: var(--line-2); }
+.person-voice select { width: 100%; font-size: 13px; }

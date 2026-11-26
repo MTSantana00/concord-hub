@@ -1,11 +1,12 @@
 import type { Room, VideoTrack } from "livekit-client";
 import { onGateLevel, type GateLevel } from "./gateLevel";
+import type { createVoiceFx } from "./voiceFx";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
 import { micError } from "./AudioRecorder";
 import { assess, describeMeasure, fpsBetween, screenCaptureOptions, screenPublishOptions, type Measure } from "./qualityMeter";
 import { Avatar, UserName } from "./profiles";
-import { getVoicePrefs, keyLabel, updateVoicePrefs, useVoicePrefs } from "./voicePrefs";
+import { getVoicePrefs, keyLabel, updateVoicePrefs, useVoicePrefs, VOICE_EFFECTS, type VoiceEffect } from "./voicePrefs";
 import { useSocket } from "./socket";
 import { playCallSound } from "./sounds";
 
@@ -247,6 +248,43 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
   const audioTracks = useRef(new Map<unknown, number>());
   /** Faixas de som de transmissão de tela (têm volume próprio, separado do da voz). */
   const screenAudio = useRef(new Set<unknown>());
+  /** Circuito do efeito de voz de cada faixa que tem efeito ligado. */
+  const effects = useRef(new Map<unknown, { effect: VoiceEffect; handle: { setVolume: (v: number) => void; setSilent: (s: boolean) => void; destroy: () => void } | null }>());
+  /** Aplica volume e efeito de voz de quem fala nesta faixa (a tela compartilhada tem volume à parte e não leva efeito). */
+  const syncVoice = useCallback((track: unknown, uid: number) => {
+    if (screenAudio.current.has(track)) return;
+    const prefs = getVoicePrefs();
+    const volume = (prefs.volumes[String(uid)] ?? 100) / 100;
+    const effect = prefs.voiceFx[String(uid)] ?? "none";
+    const el = players.current.get(track) as HTMLMediaElement | undefined;
+    const t = track as { setVolume?: (n: number) => void; mediaStreamTrack?: MediaStreamTrack };
+    if (typeof t.setVolume === "function") t.setVolume(volume);
+    else if (el) el.volume = volume;
+    const current = effects.current.get(track);
+    if (current && current.effect === effect) {
+      current.handle?.setVolume(volume);
+      return;
+    }
+    current?.handle?.destroy();
+    effects.current.delete(track);
+    if (effect === "none" || !t.mediaStreamTrack) {
+      if (el) el.muted = deafenedRef.current;
+      return;
+    }
+    const entry: { effect: VoiceEffect; handle: ReturnType<typeof createVoiceFx> | null } = { effect, handle: null };
+    effects.current.set(track, entry);
+    void import("./voiceFx")
+      .then(({ createVoiceFx }) => {
+        if (effects.current.get(track) !== entry) return; // trocaram o efeito ou a pessoa saiu enquanto carregava
+        const restore = () => {
+          effects.current.delete(track);
+          if (el) el.muted = deafenedRef.current;
+        };
+        entry.handle = createVoiceFx(t.mediaStreamTrack!, effect, { volume: (getVoicePrefs().volumes[String(uid)] ?? 100) / 100, silent: deafenedRef.current, speakerId: getVoicePrefs().speakerId, onFail: restore });
+        if (el) el.muted = true; // o som agora sai pelo circuito do efeito
+      })
+      .catch(() => effects.current.delete(track));
+  }, []);
   const deafenedRef = useRef(false);
   const micWasOffRef = useRef(false);
   const audioBox = useRef<HTMLDivElement>(null);
@@ -270,6 +308,7 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
     players.current = new Map();
     audioTracks.current = new Map();
     screenAudio.current = new Set();
+    effects.current = new Map();
     watching.current = new Set();
     type Pub = { track?: unknown; isMuted?: boolean; isDesired?: boolean; setSubscribed?: (on: boolean) => void };
     /** Liga ou desliga o recebimento da tela (e do som da tela) de alguém, conforme a escolha de assistir. */
@@ -303,6 +342,7 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
         if (track.source === Track.Source.ScreenShareAudio) screenAudio.current.add(track); // som da transmissão: volume próprio
         applyVolume(track, el, uid);
         audioBox.current?.appendChild(el);
+        syncVoice(track, uid);
       }
       refreshMuted(); // vídeo: o quadro é montado a partir da lista de faixas dos participantes
     });
@@ -311,6 +351,8 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
       players.current.delete(track);
       audioTracks.current.delete(track);
       screenAudio.current.delete(track);
+      effects.current.get(track)?.handle?.destroy();
+      effects.current.delete(track);
       track.detach().forEach((el) => el.remove());
       refreshMuted();
     });
@@ -410,6 +452,8 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
       void room.current?.disconnect();
       room.current = null;
       audioBox.current?.replaceChildren();
+      for (const fx of effects.current.values()) fx.handle?.destroy();
+      effects.current = new Map();
       players.current = new Map();
       audioTracks.current = new Map();
       setRemotes([]);
@@ -451,14 +495,8 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
   /** Muda o volume de uma pessoa (0 a 100); vale já e fica guardado. */
   const setPersonVolume = useCallback((userId: number, percent: number) => {
     updateVoicePrefs({ volumes: { ...getVoicePrefs().volumes, [String(userId)]: percent } });
-    for (const [track, uid] of audioTracks.current) {
-      if (uid !== userId || screenAudio.current.has(track)) continue;
-      const t = track as { setVolume?: (n: number) => void };
-      const el = players.current.get(track) as HTMLMediaElement | undefined;
-      if (typeof t.setVolume === "function") t.setVolume(percent / 100);
-      else if (el) el.volume = percent / 100;
-    }
-  }, []);
+    for (const [track, uid] of audioTracks.current) if (uid === userId) syncVoice(track, uid);
+  }, [syncVoice]);
 
   /** Ensurdecer: para de ouvir todos e desliga o microfone; ao voltar, o microfone volta como estava. */
   const toggleDeafen = useCallback(async () => {
@@ -467,7 +505,8 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
     const on = !deafenedRef.current;
     deafenedRef.current = on;
     playCallSound(on ? "deafen" : "undeafen"); // na hora, ainda dentro do toque
-    for (const el of players.current.values()) (el as HTMLMediaElement).muted = on;
+    for (const [track, el] of players.current) (el as HTMLMediaElement).muted = on || !!effects.current.get(track)?.handle;
+    for (const fx of effects.current.values()) fx.handle?.setSilent(on);
     if (on) micWasOffRef.current = state.muted;
     try {
       if (on) await r.localParticipant.setMicrophoneEnabled(false);
@@ -601,6 +640,10 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
 
   // Apertar para falar: com a opção ligada o microfone só abre enquanto a tecla está pressionada
   const prefs = useVoicePrefs();
+  // Volume e efeito escolhidos no quadro de cada pessoa valem na hora
+  useEffect(() => {
+    for (const [track, uid] of audioTracks.current) syncVoice(track, uid);
+  }, [prefs.volumes, prefs.voiceFx, syncVoice]);
   // O volume da transmissão (slider no quadro da tela) vale na hora para o som que a pessoa está compartilhando
   useEffect(() => {
     for (const [track, uid] of audioTracks.current) {
@@ -1145,6 +1188,40 @@ export function VideoGrid({
   );
 }
 
+/** No quadro de cada pessoa: o volume dela e um efeito na voz, valendo só para quem escolhe. */
+function PersonVoiceControls({ userId, name }: { userId: number; name: string }) {
+  const prefs = useVoicePrefs();
+  const volume = prefs.volumes[String(userId)] ?? 100;
+  const effect = prefs.voiceFx[String(userId)] ?? "none";
+  const setVolume = (percent: number) => updateVoicePrefs({ volumes: { ...getVoicePrefs().volumes, [String(userId)]: percent } });
+  return (
+    <div className="person-voice">
+      <div className="person-volume">
+        <button type="button" className="person-mute" aria-pressed={volume === 0} aria-label={volume === 0 ? `Voltar a ouvir ${name}` : `Calar ${name} só para mim`} title={volume === 0 ? "Voltar a ouvir" : "Calar só para mim"} onClick={() => setVolume(volume === 0 ? 100 : 0)}>
+          {volume === 0 ? "🔇" : volume < 50 ? "🔉" : "🔊"}
+        </button>
+        <input type="range" min={0} max={100} aria-label={`Volume de ${name} no quadro`} value={volume} onChange={(e) => setVolume(Number(e.target.value))} />
+      </div>
+      <select
+        aria-label={`Efeito na voz de ${name}`}
+        value={effect}
+        onChange={(e) => {
+          const next = { ...getVoicePrefs().voiceFx };
+          if (e.target.value === "none") delete next[String(userId)];
+          else next[String(userId)] = e.target.value as VoiceEffect;
+          updateVoicePrefs({ voiceFx: next });
+        }}
+      >
+        {VOICE_EFFECTS.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 /** Painel de um canal de voz: no lugar do chat de texto. */
 export function VoicePanel({
   name,
@@ -1154,6 +1231,7 @@ export function VoicePanel({
   videos = [],
   measures = {},
   streams,
+  selfId,
   inRoom,
   error,
   onJoin,
@@ -1169,6 +1247,8 @@ export function VoicePanel({
   videos?: VideoEntry[];
   measures?: Record<number, Measure>;
   streams?: StreamChoice;
+  /** Meu id: meu próprio quadro não tem volume nem efeito. */
+  selfId?: number;
   inRoom: boolean;
   error: string | null;
   onJoin: () => void;
@@ -1187,16 +1267,16 @@ export function VoicePanel({
         participants={participants}
         speaking={speaking}
         muted={muted}
-        action={
-          onKick
-            ? (p) =>
-                onKick.allowed(p.userId) ? (
-                  <button type="button" className="small danger" aria-label={`Tirar ${p.username} da sala`} onClick={() => onKick.run(p.userId)}>
-                    Tirar da sala
-                  </button>
-                ) : null
-            : undefined
-        }
+        action={(p) => (
+          <>
+            {inRoom && selfId !== undefined && p.userId !== selfId && <PersonVoiceControls userId={p.userId} name={p.username} />}
+            {onKick?.allowed(p.userId) && (
+              <button type="button" className="small danger" aria-label={`Tirar ${p.username} da sala`} onClick={() => onKick.run(p.userId)}>
+                Tirar da sala
+              </button>
+            )}
+          </>
+        )}
       />
       <VideoGrid videos={videos} measures={measures} participants={participants} streams={streams} />
       {inRoom ? (

@@ -1,5 +1,18 @@
 import { useSyncExternalStore } from "react";
 
+/** Efeitos que dá para pôr na voz de cada pessoa (só para quem escolhe). */
+export const VOICE_EFFECTS = [
+  ["none", "Voz normal"],
+  ["grave", "Grave"],
+  ["fina", "Fina"],
+  ["esquilo", "Esquilo"],
+  ["monstro", "Monstro"],
+  ["robo", "Robô"],
+  ["eco", "Eco"],
+  ["radio", "Rádio"],
+] as const;
+export type VoiceEffect = (typeof VOICE_EFFECTS)[number][0];
+
 export interface VoicePrefs {
   /** Dispositivos escolhidos ("" = o padrão do sistema). */
   micId: string;
@@ -19,6 +32,8 @@ export interface VoicePrefs {
   streamVolumes: Record<string, number>;
   /** Sensibilidade do portão de voz: automática (aprende o ruído e a voz) ou manual. */
   gateAuto: boolean;
+  /** Efeito na voz de cada pessoa, por id de usuário. Ausente = voz normal. */
+  voiceFx: Record<string, VoiceEffect>;
   /** Quadros por segundo pedidos ao compartilhar a tela (vale na próxima transmissão). */
   screenFps: 30 | 60 | 120 | 240;
   /** Limite do portão no modo manual, em dB (-70 muito sensível, -20 só voz alta). */
@@ -26,7 +41,7 @@ export interface VoicePrefs {
 }
 
 const KEY = "concord.voice";
-const DEFAULT: VoicePrefs = { micId: "", camId: "", speakerId: "", pushToTalk: false, pttKey: "KeyV", noiseSuppression: true, echoCancellation: true, volumes: {}, streamVolumes: {}, gateAuto: true, gateDb: -45, screenFps: 60 };
+const DEFAULT: VoicePrefs = { micId: "", camId: "", speakerId: "", pushToTalk: false, pttKey: "KeyV", noiseSuppression: true, echoCancellation: true, volumes: {}, streamVolumes: {}, gateAuto: true, gateDb: -45, screenFps: 60, voiceFx: {} };
 
 function load(): VoicePrefs {
   try {
@@ -49,6 +64,7 @@ function load(): VoicePrefs {
       volumes,
       streamVolumes,
       gateAuto: s?.gateAuto !== false,
+      voiceFx: Object.fromEntries(Object.entries(s?.voiceFx ?? {}).filter(([, v]) => v !== "none" && VOICE_EFFECTS.some(([name]) => name === v))) as Record<string, VoiceEffect>,
       screenFps: s?.screenFps === 30 || s?.screenFps === 120 || s?.screenFps === 240 ? s.screenFps : 60,
       gateDb: typeof s?.gateDb === "number" && s.gateDb >= -70 && s.gateDb <= -20 ? Math.round(s.gateDb) : DEFAULT.gateDb,
     };

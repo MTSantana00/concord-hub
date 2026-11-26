@@ -52,6 +52,7 @@ const livekit = vi.hoisted(() => {
 });
 // o filtro forte de ruído usa AudioWorklet (que o jsdom não tem): aqui só importa que ele é ligado na faixa
 vi.mock("./micTest", () => ({ startMicTest: vi.fn(async (_filtrado: boolean) => ({ stop: vi.fn() })) }));
+vi.mock("./voiceFx", () => ({ createVoiceFx: vi.fn(() => ({ setVolume: vi.fn(), setSilent: vi.fn(), destroy: vi.fn() })) }));
 vi.mock("./noiseProcessor", () => ({ createNoiseProcessor: () => ({ name: "concord-noise-suppression" }) }));
 vi.mock("livekit-client", () => ({
   Room: livekit.FakeRoom,
@@ -3309,6 +3310,40 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     expect(ligar).toBe(true);
     expect(captura.resolution.frameRate).toBe(240);
     expect(publicacao.screenShareEncoding.maxFramerate).toBe(240);
+  });
+
+  it("no quadro da pessoa: volume e efeito de voz valem só para mim; o som original fica mudo com efeito e volta com a voz normal", async () => {
+    stubApi(base());
+    const barra = await entrar();
+    await userEvent.click(screen.getByRole("button", { name: "🔊 sala-1" }));
+    act(() => FakeWebSocket.instances[0].emit({ type: "voice.joined", serverId: 7, channelId: 4, user: { id: 2, username: "beto" } }));
+    const voz = { ...faixaDeAudio(), source: "microphone", mediaStreamTrack: {} as MediaStreamTrack };
+    act(() => sala().handlers.trackSubscribed(voz, {}, beto));
+    expect(screen.queryByLabelText("Efeito na voz de ana")).toBeNull(); // meu quadro não tem
+
+    const controle = (await screen.findByLabelText("Volume de beto no quadro")) as HTMLInputElement;
+    fireEvent.change(controle, { target: { value: "40" } });
+    await vi.waitFor(() => expect(voz.setVolume).toHaveBeenLastCalledWith(0.4));
+    await userEvent.click(screen.getByRole("button", { name: "Calar beto só para mim" }));
+    await vi.waitFor(() => expect(voz.setVolume).toHaveBeenLastCalledWith(0));
+    await userEvent.click(screen.getByRole("button", { name: "Voltar a ouvir beto" }));
+
+    const { createVoiceFx } = await import("./voiceFx");
+    await userEvent.selectOptions(screen.getByLabelText("Efeito na voz de beto"), "robo");
+    await vi.waitFor(() => expect(createVoiceFx).toHaveBeenLastCalledWith(voz.mediaStreamTrack, "robo", expect.objectContaining({ volume: 1, silent: false })));
+    await vi.waitFor(() => expect(voz.el.muted).toBe(true));
+    expect(JSON.parse(localStorage.getItem("concord.voice")!).voiceFx).toEqual({ "2": "robo" });
+    const handle = vi.mocked(createVoiceFx).mock.results.at(-1)!.value;
+    await userEvent.click(within(barra).getByRole("button", { name: /Ensurdecer|Não ouvir/ }));
+    expect(handle.setSilent).toHaveBeenLastCalledWith(true);
+    expect(voz.el.muted).toBe(true);
+
+    await userEvent.selectOptions(screen.getByLabelText("Efeito na voz de beto"), "none");
+    await vi.waitFor(() => expect(handle.destroy).toHaveBeenCalled());
+    expect(voz.el.muted).toBe(true); // continuo ensurdecido
+    await userEvent.click(within(barra).getByRole("button", { name: /Voltar a ouvir|Ouvir de novo|Ensurdecer|Não ouvir/ }));
+    expect(voz.el.muted).toBe(false);
+    expect(JSON.parse(localStorage.getItem("concord.voice")!).voiceFx).toEqual({});
   });
 
   it("volume de cada pessoa: o controle aparece para quem está na sala, vale na hora e fica guardado para as próximas vezes", async () => {

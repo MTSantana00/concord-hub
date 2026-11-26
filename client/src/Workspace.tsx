@@ -666,6 +666,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
             videos={voice.myRoomId === channel.id ? call.videos : []}
             measures={call.measures}
             streams={voice.myRoomId === channel.id ? { offers: call.streams, watch: call.watchStream } : undefined}
+            selfId={user?.id}
             inRoom={voice.myRoomId === channel.id}
             error={voice.error}
             onKick={access.can("kick_ban") && user ? { run: (id) => void kickFromRoom(id), allowed: (id) => id !== user.id && id !== selected?.ownerId } : undefined}
