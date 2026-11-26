@@ -697,3 +697,9 @@ button, input, select, textarea { font-family: inherit; }
 .video-tile.is-full.awake .tile-controls { opacity: 1; pointer-events: auto; }
 .video-tile.is-full:not(.awake) { cursor: none; }
 .video-tile.is-full:not(.awake) video { cursor: none; }
+
+/* Transmissão disponível: a pessoa escolhe se quer assistir */
+.stream-offer { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px 16px; border-radius: 14px; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line-2); text-align: center; }
+.stream-offer p { margin: 0; }
+.stream-offer-icon { font-size: 32px; line-height: 1; }
+.tile-btn.text { font-size: 12px; padding: 0 12px; }

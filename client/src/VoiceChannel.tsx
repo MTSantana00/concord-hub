@@ -229,6 +229,11 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
   const [speaking, setSpeaking] = useState<number[]>([]);
   const [mutedUsers, setMutedUsers] = useState<number[]>([]);
   const [videos, setVideos] = useState<VideoEntry[]>([]);
+  /** Quem está transmitindo a tela e eu ainda não escolhi assistir (ids). */
+  const [streams, setStreams] = useState<number[]>([]);
+  /** Transmissões que escolhi assistir nesta sala. Sem escolher, a tela e o som dela nem são baixados. */
+  const watching = useRef(new Set<number>());
+  const refreshRef = useRef<() => void>(() => {});
   const [noiseStatus, setNoiseStatus] = useState<NoiseStatus>({ kind: "waiting" });
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraMessage, setCameraMessage] = useState<string | null>(null);
@@ -265,6 +270,16 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
     players.current = new Map();
     audioTracks.current = new Map();
     screenAudio.current = new Set();
+    watching.current = new Set();
+    type Pub = { track?: unknown; isMuted?: boolean; isDesired?: boolean; setSubscribed?: (on: boolean) => void };
+    /** Liga ou desliga o recebimento da tela (e do som da tela) de alguém, conforme a escolha de assistir. */
+    function syncStream(p: { getTrackPublication: (s: never) => unknown }, uid: number) {
+      const want = watching.current.has(uid);
+      for (const source of [Track.Source.ScreenShare, Track.Source.ScreenShareAudio]) {
+        const pub = p.getTrackPublication(source as never) as Pub | undefined;
+        if (pub && pub.isDesired !== want) pub.setSubscribed?.(want);
+      }
+    }
     function applyVolume(track: unknown, el: HTMLElement, uid: number) {
       const prefs = getVoicePrefs();
       const v = ((screenAudio.current.has(track) ? prefs.streamVolumes : prefs.volumes)[String(uid)] ?? 100) / 100;
@@ -272,7 +287,13 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
       if (typeof t.setVolume === "function") t.setVolume(v);
       else (el as HTMLMediaElement).volume = v;
     }
-    r.on(RoomEvent.TrackSubscribed, (track, _pub, participant) => {
+    r.on(RoomEvent.TrackSubscribed, (track, pub, participant) => {
+      const fromStream = track.source !== undefined && (track.source === Track.Source.ScreenShare || track.source === Track.Source.ScreenShareAudio);
+      if (fromStream && !watching.current.has(Number(participant?.identity))) {
+        (pub as Pub | undefined)?.setSubscribed?.(false); // não escolhi assistir: nem toca o som
+        refreshMuted();
+        return;
+      }
       if (track.kind === Track.Kind.Audio) {
         const el = track.attach();
         players.current.set(track, el);
@@ -307,18 +328,29 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
         return prev.length === next.length && prev.every((x, i) => x.userId === next[i].userId && x.name === next[i].name) ? prev : next;
       });
       const found: VideoEntry[] = [];
+      const offers: number[] = [];
       for (const p of everyone) {
+        const local = p === r.localParticipant;
+        const uid = Number(p.identity);
+        if (!local) {
+          const shared = p.getTrackPublication(Track.Source.ScreenShare) as Pub | undefined;
+          if (!shared) watching.current.delete(uid); // parou de transmitir: na próxima, escolhe de novo
+          syncStream(p as never, uid);
+          if (shared && !shared.isMuted && !watching.current.has(uid)) offers.push(uid);
+        }
         for (const [source, kind] of [
           [Track.Source.ScreenShare, "screen"],
           [Track.Source.Camera, "camera"],
         ] as const) {
           const pub = p.getTrackPublication(source);
+          if (kind === "screen" && !local && !watching.current.has(uid)) continue;
           if (pub?.track && !pub.isMuted) {
             found.push({ userId: Number(p.identity), local: p === r.localParticipant, source: kind, track: pub.track as VideoTrack });
           }
         }
       }
       setVideos((prev) => (prev.length === found.length && prev.every((v, i) => v.track === found[i].track) ? prev : found));
+      setStreams((prev) => (prev.length === offers.length && prev.every((id, i) => id === offers[i]) ? prev : offers));
       setCameraOn(r.localParticipant.isCameraEnabled);
       setScreenOn(r.localParticipant.isScreenShareEnabled);
     };
@@ -340,6 +372,7 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
     r.on(RoomEvent.Disconnected, () => {
       if (!cancelled) setState((s) => ({ ...s, status: "error", message: "A conexão de voz caiu." }));
     });
+    refreshRef.current = refreshMuted;
     return { r, refreshMuted };
     };
 
@@ -384,6 +417,9 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
       setSpeaking([]);
       setMutedUsers([]);
       setVideos([]);
+      setStreams([]);
+      watching.current = new Set();
+      refreshRef.current = () => {};
       setCameraOn(false);
       setCameraMessage(null);
       setScreenOn(false);
@@ -404,6 +440,13 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
       setState((s) => ({ ...s, muted: true, message: micError(err) }));
     }
   }, [state.muted]);
+
+  /** Escolher assistir (ou parar de assistir) a tela que alguém está transmitindo. */
+  const watchStream = useCallback((userId: number, on: boolean) => {
+    if (on) watching.current.add(userId);
+    else watching.current.delete(userId);
+    refreshRef.current();
+  }, []);
 
   /** Muda o volume de uma pessoa (0 a 100); vale já e fica guardado. */
   const setPersonVolume = useCallback((userId: number, percent: number) => {
@@ -624,7 +667,7 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
     setState((s) => ({ ...s, needsAudio: false }));
   }, []);
 
-  return { ...state, remotes, setPersonVolume, toggleDeafen, switchDevice, setAudioProcessing, noiseStatus, speaking, mutedUsers, videos, cameraOn, cameraMessage, toggleCamera, screenOn, screenMessage, toggleScreen, measures, toggleMute, enableAudio, audioBox };
+  return { ...state, remotes, setPersonVolume, toggleDeafen, switchDevice, setAudioProcessing, noiseStatus, speaking, mutedUsers, videos, streams, watchStream, cameraOn, cameraMessage, toggleCamera, screenOn, screenMessage, toggleScreen, measures, toggleMute, enableAudio, audioBox };
 }
 
 /** Lista de quem está na sala (abaixo do nome do canal). */
@@ -945,7 +988,7 @@ export function VoiceBar({
 }
 
 /** Um quadro de vídeo: liga a faixa do LiveKit ao elemento <video>. */
-function VideoTile({ entry, name, measure }: { entry: VideoEntry; name: string; measure?: Measure }) {
+function VideoTile({ entry, name, measure, onStopWatching }: { entry: VideoEntry; name: string; measure?: Measure; onStopWatching?: () => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   const box = useRef<HTMLElement>(null);
   const [full, setFull] = useState(false);
@@ -1017,6 +1060,19 @@ function VideoTile({ entry, name, measure }: { entry: VideoEntry; name: string; 
             />
           </label>
         )}
+        {screen && !entry.local && onStopWatching && (
+          <button
+            type="button"
+            className="tile-btn text"
+            aria-label={`Parar de assistir a tela de ${name}`}
+            onClick={() => {
+              if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+              onStopWatching();
+            }}
+          >
+            Parar de assistir
+          </button>
+        )}
         {canFullscreen && (
           <button type="button" className="tile-btn" aria-label={full ? `Sair da tela cheia: ${label}` : `Tela cheia: ${label}`} title={full ? "Sair da tela cheia (Esc)" : "Tela cheia (ou dois cliques no vídeo)"} onClick={toggleFullscreen}>
             {full ? "⤡" : "⛶"}
@@ -1027,25 +1083,47 @@ function VideoTile({ entry, name, measure }: { entry: VideoEntry; name: string; 
   );
 }
 
+/** Escolha de quem assiste: as transmissões disponíveis (`offers`) e como entrar ou sair delas. */
+export interface StreamChoice {
+  offers: number[];
+  watch: (userId: number, on: boolean) => void;
+}
+
 /** Grade de câmeras e telas de quem está na sala ou na chamada. */
 export function VideoGrid({
   videos,
   measures,
   participants,
+  streams,
 }: {
   videos: VideoEntry[];
   measures: Record<number, Measure>;
   participants: VoiceParticipant[];
+  streams?: StreamChoice;
 }) {
-  if (videos.length === 0) return null;
+  const offers = streams?.offers ?? [];
+  if (videos.length === 0 && offers.length === 0) return null;
+  const nameOf = (userId: number) => participants.find((p) => p.userId === userId)?.username ?? "Alguém";
   return (
     <div className="video-grid" aria-label="Câmeras">
+      {offers.map((userId) => (
+        <div key={`offer-${userId}`} className="stream-offer" role="group" aria-label={`Transmissão de ${nameOf(userId)}`}>
+          <span aria-hidden="true" className="stream-offer-icon">🖥️</span>
+          <p>
+            <strong>{nameOf(userId)}</strong> está transmitindo a tela
+          </p>
+          <button type="button" onClick={() => streams?.watch(userId, true)}>
+            Assistir transmissão
+          </button>
+        </div>
+      ))}
       {videos.map((v) => (
         <VideoTile
           key={`${v.userId}-${v.source}`}
           entry={v}
-          name={participants.find((p) => p.userId === v.userId)?.username ?? "Alguém"}
+          name={nameOf(v.userId)}
           measure={v.source === "screen" ? measures[v.userId] : undefined}
+          onStopWatching={v.source === "screen" && !v.local && streams ? () => streams.watch(v.userId, false) : undefined}
         />
       ))}
     </div>
@@ -1060,6 +1138,7 @@ export function VoicePanel({
   muted,
   videos = [],
   measures = {},
+  streams,
   inRoom,
   error,
   onJoin,
@@ -1074,6 +1153,7 @@ export function VoicePanel({
   muted?: number[];
   videos?: VideoEntry[];
   measures?: Record<number, Measure>;
+  streams?: StreamChoice;
   inRoom: boolean;
   error: string | null;
   onJoin: () => void;
@@ -1103,7 +1183,7 @@ export function VoicePanel({
             : undefined
         }
       />
-      <VideoGrid videos={videos} measures={measures} participants={participants} />
+      <VideoGrid videos={videos} measures={measures} participants={participants} streams={streams} />
       {inRoom ? (
         <button type="button" className="danger" onClick={onLeave}>Sair da sala</button>
       ) : (

@@ -643,6 +643,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
               <VideoGrid
                 videos={call.videos}
                 measures={call.measures}
+                streams={{ offers: call.streams, watch: call.watchStream }}
                 participants={[
                   { userId: user?.id ?? 0, username: user?.username ?? "" },
                   { userId: dm.user.id, username: dm.user.username },
@@ -664,6 +665,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
             muted={voice.myRoomId === channel.id ? call.mutedUsers : []}
             videos={voice.myRoomId === channel.id ? call.videos : []}
             measures={call.measures}
+            streams={voice.myRoomId === channel.id ? { offers: call.streams, watch: call.watchStream } : undefined}
             inRoom={voice.myRoomId === channel.id}
             error={voice.error}
             onKick={access.can("kick_ban") && user ? { run: (id) => void kickFromRoom(id), allowed: (id) => id !== user.id && id !== selected?.ownerId } : undefined}

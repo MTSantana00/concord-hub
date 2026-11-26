@@ -1789,6 +1789,7 @@ describe("voz ao vivo", () => {
     });
     act(() => sala().handlers.trackSubscribed({ kind: "video", attach: () => document.createElement("video"), detach: () => [] }));
 
+    await userEvent.click(await screen.findByRole("button", { name: "Assistir transmissão" }));
     const quadro = await screen.findByLabelText("Tela de beto");
     expect(within(quadro).getByText("beto")).toBeTruthy(); // não é a minha: sem "(você)"
     // a primeira leitura não tem com o que comparar; a segunda (1 s depois) mede ~120 fps
@@ -3222,6 +3223,8 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     act(() => sala().handlers.trackSubscribed(voz, {}, beto));
     act(() => sala().handlers.trackSubscribed(somTela, {}, beto));
 
+    await userEvent.click(await screen.findByRole("button", { name: "Assistir transmissão" }));
+    act(() => sala().handlers.trackSubscribed(somTela, {}, beto)); // agora que escolhi assistir, o som chega
     const quadro = await screen.findByLabelText("Tela de beto");
     const controle = within(quadro).getByLabelText("Volume da transmissão de beto") as HTMLInputElement;
     expect(controle.value).toBe("100");
@@ -3244,6 +3247,51 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     expect(quadro.className).toContain("awake");
     delete (document as unknown as Record<string, unknown>).fullscreenElement;
     delete (document as unknown as Record<string, unknown>).fullscreenEnabled;
+  });
+
+  it("transmissão só chega se eu escolher assistir: nem tela nem som antes; posso parar e a escolha some quando a pessoa para", async () => {
+    stubApi(base());
+    await entrar();
+    act(() => FakeWebSocket.instances[0].emit({ type: "voice.joined", serverId: 7, channelId: 4, user: { id: 2, username: "beto" } }));
+    const pubTela = { track: { attach: vi.fn(), detach: vi.fn(), getReceiverStats: vi.fn(async () => undefined) }, isMuted: false, isDesired: true, setSubscribed: vi.fn((on: boolean) => { pubTela.isDesired = on; }) };
+    const pubSom = { isDesired: true, setSubscribed: vi.fn((on: boolean) => { pubSom.isDesired = on; }) };
+    let transmitindo = true;
+    sala().remoteParticipants.set("2", {
+      identity: "2",
+      name: "beto",
+      isMicrophoneEnabled: true,
+      getTrackPublication: (fonte: string) => (!transmitindo ? undefined : fonte === "screen_share" ? pubTela : fonte === "screen_share_audio" ? pubSom : undefined),
+    });
+    act(() => sala().handlers.trackPublished?.());
+
+    const oferta = await screen.findByRole("group", { name: "Transmissão de beto" });
+    expect(pubTela.setSubscribed).toHaveBeenLastCalledWith(false); // nem baixa a imagem
+    expect(pubSom.setSubscribed).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByLabelText("Tela de beto")).toBeNull();
+    // se o som da tela chegar antes da escolha, não toca
+    const som = { ...faixaDeAudio(), source: "screen_share_audio" };
+    const tocar = vi.spyOn(som, "attach");
+    act(() => sala().handlers.trackSubscribed(som, { setSubscribed: pubSom.setSubscribed }, beto));
+    expect(tocar).not.toHaveBeenCalled();
+
+    await userEvent.click(within(oferta).getByRole("button", { name: "Assistir transmissão" }));
+    expect(pubTela.setSubscribed).toHaveBeenLastCalledWith(true);
+    expect(pubSom.setSubscribed).toHaveBeenLastCalledWith(true);
+    const quadro = await screen.findByLabelText("Tela de beto");
+
+    await userEvent.click(within(quadro).getByRole("button", { name: "Parar de assistir a tela de beto" }));
+    expect(pubTela.setSubscribed).toHaveBeenLastCalledWith(false);
+    expect(await screen.findByRole("group", { name: "Transmissão de beto" })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole("button", { name: "Assistir transmissão" }));
+    transmitindo = false;
+    act(() => sala().handlers.trackUnpublished?.());
+    expect(screen.queryByLabelText("Tela de beto")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Transmissão de beto" })).toBeNull();
+    transmitindo = true;
+    pubTela.isDesired = true;
+    act(() => sala().handlers.trackPublished?.());
+    expect(await screen.findByRole("group", { name: "Transmissão de beto" })).toBeTruthy(); // transmissão nova: escolho de novo
   });
 
   it("volume de cada pessoa: o controle aparece para quem está na sala, vale na hora e fica guardado para as próximas vezes", async () => {
