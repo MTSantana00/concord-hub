@@ -19,12 +19,14 @@ export interface VoicePrefs {
   streamVolumes: Record<string, number>;
   /** Sensibilidade do portão de voz: automática (aprende o ruído e a voz) ou manual. */
   gateAuto: boolean;
+  /** Quadros por segundo pedidos ao compartilhar a tela (vale na próxima transmissão). */
+  screenFps: 30 | 60 | 120 | 240;
   /** Limite do portão no modo manual, em dB (-70 muito sensível, -20 só voz alta). */
   gateDb: number;
 }
 
 const KEY = "concord.voice";
-const DEFAULT: VoicePrefs = { micId: "", camId: "", speakerId: "", pushToTalk: false, pttKey: "KeyV", noiseSuppression: true, echoCancellation: true, volumes: {}, streamVolumes: {}, gateAuto: true, gateDb: -45 };
+const DEFAULT: VoicePrefs = { micId: "", camId: "", speakerId: "", pushToTalk: false, pttKey: "KeyV", noiseSuppression: true, echoCancellation: true, volumes: {}, streamVolumes: {}, gateAuto: true, gateDb: -45, screenFps: 60 };
 
 function load(): VoicePrefs {
   try {
@@ -47,6 +49,7 @@ function load(): VoicePrefs {
       volumes,
       streamVolumes,
       gateAuto: s?.gateAuto !== false,
+      screenFps: s?.screenFps === 30 || s?.screenFps === 120 || s?.screenFps === 240 ? s.screenFps : 60,
       gateDb: typeof s?.gateDb === "number" && s.gateDb >= -70 && s.gateDb <= -20 ? Math.round(s.gateDb) : DEFAULT.gateDb,
     };
   } catch {

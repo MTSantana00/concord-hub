@@ -703,3 +703,5 @@ button, input, select, textarea { font-family: inherit; }
 .stream-offer p { margin: 0; }
 .stream-offer-icon { font-size: 32px; line-height: 1; }
 .tile-btn.text { font-size: 12px; padding: 0 12px; }
+
+.voice-hint { margin: 0; font-size: 12px; }

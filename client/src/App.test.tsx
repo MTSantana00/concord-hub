@@ -1707,7 +1707,7 @@ describe("voz ao vivo", () => {
     return barra;
   }
 
-  it("compartilhar tela pede 1920×1080 a 120 fps, como movimento, e mostra a qualidade medida", async () => {
+  it("compartilhar tela pede 1920×1080 a 60 fps (padrão), como movimento, e mostra a qualidade medida", async () => {
     const barra = await entrarNaSala();
     const tela = faixaDeTela([{ frameWidth: 1920, frameHeight: 1080, framesPerSecond: 118.4, qualityLimitationReason: "none" }]);
     sala().localParticipant.setScreenShareEnabled.mockImplementationOnce(async () => {
@@ -1719,10 +1719,10 @@ describe("voz ao vivo", () => {
     await userEvent.click(within(barra).getByRole("button", { name: "Compartilhar tela" }));
     const [ligar, captura, publicacao] = sala().localParticipant.setScreenShareEnabled.mock.calls[0];
     expect(ligar).toBe(true);
-    expect(captura.resolution).toEqual({ width: 1920, height: 1080, frameRate: 120 });
+    expect(captura.resolution).toEqual({ width: 1920, height: 1080, frameRate: 60 });
     expect(captura.contentHint).toBe("motion");
-    expect(publicacao.screenShareEncoding.maxFramerate).toBe(120);
-    expect(publicacao.degradationPreference).toBe("maintain-resolution");
+    expect(publicacao.screenShareEncoding.maxFramerate).toBe(60);
+    expect(publicacao.degradationPreference).toBe("maintain-framerate");
 
     act(() => sala().handlers.localTrackPublished());
     const quadro = await screen.findByLabelText("Tela de ana");
@@ -1733,6 +1733,8 @@ describe("voz ao vivo", () => {
   });
 
   it("abaixo de 1080p/120 mostra o aviso com a causa", async () => {
+    localStorage.setItem("concord.voice", JSON.stringify({ screenFps: 120 }));
+    resetVoicePrefs();
     await entrarNaSala();
     const tela = faixaDeTela([{ frameWidth: 1920, frameHeight: 1080, framesPerSecond: 60, qualityLimitationReason: "bandwidth" }]);
     sala().localParticipant.pubs.screen_share = { track: tela, isMuted: false };
@@ -3292,6 +3294,21 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     pubTela.isDesired = true;
     act(() => sala().handlers.trackPublished?.());
     expect(await screen.findByRole("group", { name: "Transmissão de beto" })).toBeTruthy(); // transmissão nova: escolho de novo
+  });
+
+  it("fluidez da transmissão: 60 fps por padrão, dá para pedir até 240 e a escolha fica guardada", async () => {
+    stubApi(base());
+    const barra = await entrar();
+    await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
+    const escolha = within(barra).getByLabelText("Fluidez da minha transmissão de tela") as HTMLSelectElement;
+    expect(escolha.value).toBe("60");
+    await userEvent.selectOptions(escolha, "240");
+    expect(JSON.parse(localStorage.getItem("concord.voice")!).screenFps).toBe(240);
+    await userEvent.click(within(barra).getByRole("button", { name: /Compartilhar tela|Transmitir tela/ }));
+    const [ligar, captura, publicacao] = sala().localParticipant.setScreenShareEnabled.mock.calls[0] as unknown as [boolean, { resolution: { frameRate: number } }, { screenShareEncoding: { maxFramerate: number } }];
+    expect(ligar).toBe(true);
+    expect(captura.resolution.frameRate).toBe(240);
+    expect(publicacao.screenShareEncoding.maxFramerate).toBe(240);
   });
 
   it("volume de cada pessoa: o controle aparece para quem está na sala, vale na hora e fica guardado para as próximas vezes", async () => {

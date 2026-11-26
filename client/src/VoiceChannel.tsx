@@ -541,7 +541,10 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
     setScreenMessage(null);
     try {
       if (screenOn) await r.localParticipant.setScreenShareEnabled(false);
-      else await r.localParticipant.setScreenShareEnabled(true, screenCaptureOptions, screenPublishOptions);
+      else {
+        const fps = getVoicePrefs().screenFps;
+        await r.localParticipant.setScreenShareEnabled(true, screenCaptureOptions(fps), screenPublishOptions(fps));
+      }
       setScreenOn(!screenOn);
       playCallSound(screenOn ? "screen-off" : "screen-on");
     } catch (err) {
@@ -864,6 +867,16 @@ function VoiceSettings({ call }: { call: ReturnType<typeof useVoiceCall> }) {
           {capturing ? "Aperte a nova tecla (Esc cancela)" : `Tecla de falar: ${keyLabel(prefs.pttKey)} (trocar)`}
         </button>
       )}
+      <label className="voice-select">
+        Fluidez da minha transmissão de tela
+        <select value={prefs.screenFps} onChange={(e) => updateVoicePrefs({ screenFps: Number(e.target.value) as 30 | 60 | 120 | 240 })}>
+          <option value={30}>30 fps: o mais leve</option>
+          <option value={60}>60 fps: recomendado</option>
+          <option value={120}>120 fps: precisa de PC e internet fortes</option>
+          <option value={240}>240 fps: experimental (nos testes entregou menos quadros)</option>
+        </select>
+      </label>
+      <p className="muted voice-hint">Vale na próxima vez que você compartilhar. A tela nunca passa dos Hz do seu monitor.</p>
       {call.remotes.length > 0 && <strong className="voice-volumes-title">Volume de cada pessoa</strong>}
       {call.remotes.map((p) => (
         <label key={p.userId} className="voice-volume">
@@ -1022,7 +1035,9 @@ function VideoTile({ entry, name, measure, onStopWatching }: { entry: VideoEntry
     sleepTimer.current = setTimeout(() => setAwake(false), 2500);
   }
   const screen = entry.source === "screen";
-  const verdict = screen && measure ? assess(measure) : null;
+  const { screenFps } = useVoicePrefs();
+  // só quem transmite sabe a meta escolhida; para quem assiste mostramos os números, sem julgar
+  const verdict = screen && entry.local && measure ? assess(measure, screenFps) : null;
   const volume = streamVolumes[String(entry.userId)] ?? 100;
   const canFullscreen = typeof document !== "undefined" && (document.fullscreenEnabled || typeof (ref.current as unknown as { webkitEnterFullscreen?: unknown } | null)?.webkitEnterFullscreen === "function");
   function toggleFullscreen() {
