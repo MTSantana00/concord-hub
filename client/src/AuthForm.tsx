@@ -34,8 +34,10 @@ export function AuthForm({ inviteCode = null, notice = null }: { inviteCode?: st
   if (mode === "forgot") return <ForgotPassword onBack={() => setMode("login")} />;
 
   return (
-    <form className="card" onSubmit={onSubmit}>
-      <img className="brand-logo" src="/logo.svg" alt="" width={84} height={84} />
+    <form className="card auth-card" onSubmit={onSubmit}>
+      <div className="login-logo-ring">
+        <img className="brand-logo" src="/logo.svg" alt="" width={68} height={68} />
+      </div>
       <h1>Concord Hub</h1>
       <p className="muted">{isLogin ? "Que bom te ver de novo!" : "Crie sua conta"}</p>
 

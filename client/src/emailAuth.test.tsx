@@ -145,6 +145,7 @@ describe("aceite dos termos e exclusão da conta (cliente)", () => {
         <AccountSettings onClose={() => {}} />
       </AuthProvider>,
     );
+    await userEvent.click(await screen.findByRole("tab", { name: "Conta" }));
     await userEvent.click(await screen.findByRole("button", { name: "Excluir minha conta…" }));
     const excluir = screen.getByRole("button", { name: "Excluir para sempre" }) as HTMLButtonElement;
     expect(excluir.disabled).toBe(true);

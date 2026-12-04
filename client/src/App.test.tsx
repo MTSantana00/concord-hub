@@ -1453,6 +1453,7 @@ describe("voz ao vivo", () => {
     render(<App />);
     await screen.findByRole("button", { name: "🔊 sala-1" });
     await userEvent.click(screen.getByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Atalhos" }));
     const mutar = await screen.findByRole("button", { name: "Mudar o atalho de Mutar / ativar o microfone" });
     expect(mutar.textContent).toBe("Alt + Shift + M");
 
@@ -2281,6 +2282,7 @@ describe("minha conta", () => {
     const calls = stubApi(base(ana, { "POST /api/auth/password": () => ({ status: 204 }) }));
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Conta" }));
     const janela = await screen.findByRole("dialog", { name: "Minha conta" });
 
     await userEvent.type(within(janela).getByLabelText("Senha atual"), "senha-bem-longa");
@@ -2301,6 +2303,7 @@ describe("minha conta", () => {
     stubApi(base(ana, { "POST /api/auth/password": () => ({ status: 403, body: { error: "A senha atual está errada" } }) }));
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Conta" }));
     const janela = await screen.findByRole("dialog", { name: "Minha conta" });
     await userEvent.type(within(janela).getByLabelText("Senha atual"), "errada-errada");
     await userEvent.type(within(janela).getByLabelText("Nova senha"), "outra-senha-forte");
@@ -2313,6 +2316,7 @@ describe("minha conta", () => {
     const calls = stubApi(base(ana, { "POST /api/auth/logout-all": () => ({ status: 204 }) }));
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Conta" }));
     const janela = await screen.findByRole("dialog", { name: "Minha conta" });
     await userEvent.click(within(janela).getByRole("button", { name: "Sair de todos os outros aparelhos" }));
     expect(await within(janela).findByText(/todos os outros aparelhos foram desconectados/)).toBeTruthy();
@@ -2423,6 +2427,7 @@ describe("perfil, fotos e visual", () => {
     );
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Perfil" }));
     const janela = await screen.findByRole("dialog", { name: "Minha conta" });
     const nome = within(janela).getByLabelText("Nome de exibição") as HTMLInputElement;
     expect(nome.value).toBe("Ana Paula");
@@ -2440,6 +2445,7 @@ describe("perfil, fotos e visual", () => {
     stubApi(base(euAna, { "PATCH /api/profile": () => ({ status: 400, body: { error: "O nome deve ter até 32 caracteres" } }) }));
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Perfil" }));
     const janela = await screen.findByRole("dialog", { name: "Minha conta" });
     await userEvent.click(within(janela).getByRole("button", { name: "Salvar perfil" }));
     expect((await within(janela).findByRole("alert")).textContent).toBe("O nome deve ter até 32 caracteres");
@@ -2464,6 +2470,7 @@ describe("perfil, fotos e visual", () => {
     });
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Perfil" }));
     const janela = await screen.findByRole("dialog", { name: "Minha conta" });
     await userEvent.upload(within(janela).getByLabelText("Escolher foto de perfil"), new File(["x"], "eu.png", { type: "image/png" }));
     await vi.waitFor(() => expect(enviado).toBeInstanceOf(Blob));
@@ -2480,6 +2487,7 @@ describe("perfil, fotos e visual", () => {
     stubApi(base());
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Aparência" }));
     const janela = await screen.findByRole("dialog", { name: "Minha conta" });
 
     await userEvent.click(within(janela).getByRole("radio", { name: "Claro" }));
@@ -3003,6 +3011,7 @@ describe("avisos: não lidas, menções, silenciar e sons", () => {
     stubApi(baseRotas());
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Avisos" }));
     const avisos = within(await screen.findByRole("region", { name: "Avisos" }));
     await userEvent.click(avisos.getByRole("button", { name: "Testar som de menção" }));
     expect(tocou).toHaveBeenLastCalledWith("mention", 60);
@@ -3034,6 +3043,7 @@ describe("avisos: não lidas, menções, silenciar e sons", () => {
     stubApi(baseRotas());
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Avisos" }));
     await userEvent.click(screen.getByLabelText("Notificações do navegador (com a janela em segundo plano)"));
     expect(FakeNotification.requestPermission).toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Fechar" }));
@@ -3110,11 +3120,12 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     stubApi(base());
     const barra = await entrar();
     await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
-    await userEvent.selectOptions(await within(barra).findByLabelText("Microfone"), "mic2");
+    const ajustes = within(await screen.findByRole("dialog", { name: "Ajustes de voz" }));
+    await userEvent.selectOptions(await ajustes.findByLabelText("Microfone"), "mic2");
     expect(sala().switchActiveDevice).toHaveBeenCalledWith("audioinput", "mic2");
-    await userEvent.selectOptions(within(barra).getByLabelText("Câmera"), "cam1");
+    await userEvent.selectOptions(ajustes.getByLabelText("Câmera"), "cam1");
     expect(sala().switchActiveDevice).toHaveBeenCalledWith("videoinput", "cam1");
-    await userEvent.selectOptions(within(barra).getByLabelText("Caixa de som"), "out1");
+    await userEvent.selectOptions(ajustes.getByLabelText("Saída de áudio"), "out1");
     expect(sala().switchActiveDevice).toHaveBeenCalledWith("audiooutput", "out1");
     expect(JSON.parse(localStorage.getItem("concord.voice")!)).toMatchObject({ micId: "mic2", camId: "cam1", speakerId: "out1" });
 
@@ -3141,7 +3152,8 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     sala().localParticipant.pubs.microphone = { audioTrack: { setProcessor, stopProcessor, getProcessor: () => undefined, restartTrack } };
     sala().localParticipant.setMicrophoneEnabled.mockClear();
     await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
-    const ruido = within(barra).getByLabelText("Supressão de ruído do microfone") as HTMLInputElement;
+    const ajustes = within(await screen.findByRole("dialog", { name: "Ajustes de voz" }));
+    const ruido = ajustes.getByLabelText("Supressão de ruído do microfone") as HTMLInputElement;
     expect(ruido.checked).toBe(true);
     await userEvent.click(ruido); // desliga
     await vi.waitFor(() => expect(stopProcessor).toHaveBeenCalled());
@@ -3157,36 +3169,40 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     const barra = await entrar();
     sala().localParticipant.pubs.microphone = { audioTrack: { setProcessor: vi.fn(async (_p: unknown) => {}), stopProcessor: vi.fn(async () => {}), getProcessor: () => undefined } };
     await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
-    const ruido = within(barra).getByLabelText("Supressão de ruído do microfone");
+    const ajustes = within(await screen.findByRole("dialog", { name: "Ajustes de voz" }));
+    const ruido = ajustes.getByLabelText("Supressão de ruído do microfone");
     await userEvent.click(ruido); // desliga: o aviso some
-    expect(within(barra).queryByText(/Filtro forte de ruído/)).toBeNull();
+    expect(ajustes.queryByText(/Filtro forte de ruído/)).toBeNull();
     await userEvent.click(ruido); // liga: agora o filtro entra e o aviso diz que está ativo
-    expect(await within(barra).findByText(/Filtro forte de ruído: ativo/)).toBeTruthy();
+    expect(await ajustes.findByText(/Filtro forte de ruído: ativo/)).toBeTruthy();
 
     const { startMicTest } = await import("./micTest");
-    await userEvent.click(within(barra).getByRole("button", { name: "Ouvir com o filtro" }));
+    await userEvent.click(ajustes.getByText("Teste, sensibilidade e atalhos"));
+    await userEvent.click(ajustes.getByRole("button", { name: "Ouvir com o filtro" }));
     expect(startMicTest).toHaveBeenLastCalledWith(true);
-    await userEvent.click(within(barra).getByRole("button", { name: "Ouvir sem o filtro" }));
+    await userEvent.click(ajustes.getByRole("button", { name: "Ouvir sem o filtro" }));
     expect(startMicTest).toHaveBeenLastCalledWith(false);
-    expect(within(barra).getAllByRole("button", { name: "Parar" })).toHaveLength(1);
+    expect(ajustes.getAllByRole("button", { name: "Parar" })).toHaveLength(1);
   });
 
   it("sensibilidade do portão: automática por padrão; no manual aparece o limite e fica guardado; o medidor mostra o nível", async () => {
     stubApi(base());
     const barra = await entrar();
     await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
-    const auto = within(barra).getByLabelText(/Sensibilidade automática/) as HTMLInputElement;
+    const ajustes = within(await screen.findByRole("dialog", { name: "Ajustes de voz" }));
+    await userEvent.click(ajustes.getByText("Teste, sensibilidade e atalhos"));
+    const auto = ajustes.getByLabelText(/Sensibilidade automática/) as HTMLInputElement;
     expect(auto.checked).toBe(true);
-    expect(within(barra).queryByLabelText("Limite do portão de voz")).toBeNull();
+    expect(ajustes.queryByLabelText("Limite do portão de voz")).toBeNull();
     await userEvent.click(auto);
-    const limite = within(barra).getByLabelText("Limite do portão de voz") as HTMLInputElement;
+    const limite = ajustes.getByLabelText("Limite do portão de voz") as HTMLInputElement;
     expect(limite.value).toBe("-45");
     fireEvent.change(limite, { target: { value: "-32" } });
     expect(JSON.parse(localStorage.getItem("concord.voice")!)).toMatchObject({ gateAuto: false, gateDb: -32 });
-    expect(within(barra).getByText(/Só passa som acima de -32 dB/)).toBeTruthy();
+    expect(ajustes.getByText(/Só passa som acima de -32 dB/)).toBeTruthy();
     const { emitGateLevel } = await import("./gateLevel");
     act(() => emitGateLevel({ db: -20, threshold: -32, open: true }));
-    expect(within(barra).getByRole("img", { name: /Volume do microfone -20 dB, portão aberto/ })).toBeTruthy();
+    expect(ajustes.getByRole("img", { name: /Volume do microfone -20 dB, portão aberto/ })).toBeTruthy();
   });
 
   it("vigia do filtro: se a faixa do microfone trocar e o filtro sumir, liga de novo sozinho", async () => {
@@ -3198,7 +3214,7 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     sala().localParticipant.pubs.microphone = { audioTrack: { setProcessor, stopProcessor: vi.fn(async () => {}), getProcessor: () => processor } };
     await vi.waitFor(() => expect(setProcessor).toHaveBeenCalledWith(expect.objectContaining({ name: "concord-noise-suppression" })), { timeout: 5000 });
     await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
-    expect(await within(barra).findByText(/Filtro forte de ruído: ativo/)).toBeTruthy();
+    expect(await within(await screen.findByRole("dialog", { name: "Ajustes de voz" })).findByText(/Filtro forte de ruído: ativo/)).toBeTruthy();
   });
 
   it("filtro de ruído: o aviso mostra o modo leve e acompanha a troca para o filtro completo quando ele termina de baixar", async () => {
@@ -3207,9 +3223,10 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     const processor = { name: "concord-noise-suppression", engine: "leve" };
     sala().localParticipant.pubs.microphone = { audioTrack: { setProcessor: vi.fn(async () => {}), stopProcessor: vi.fn(async () => {}), getProcessor: () => processor } };
     await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
-    expect(await within(barra).findByText(/Filtro forte de ruído: ativo, no modo leve/, {}, { timeout: 5000 })).toBeTruthy();
+    const ajustes = within(await screen.findByRole("dialog", { name: "Ajustes de voz" }));
+    expect(await ajustes.findByText(/Filtro forte de ruído: ativo, no modo leve/, {}, { timeout: 5000 })).toBeTruthy();
     processor.engine = "deepfilter"; // o completo chegou
-    expect(await within(barra).findByText("Filtro forte de ruído: ativo. Só a sua voz sai para a sala.", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await ajustes.findByText("Filtro forte de ruído: ativo. Só a sua voz sai para a sala.", {}, { timeout: 5000 })).toBeTruthy();
   });
 
   it("filtro de ruído que não consegue ligar avisa o motivo", async () => {
@@ -3217,10 +3234,11 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     const barra = await entrar();
     sala().localParticipant.pubs.microphone = { audioTrack: { setProcessor: vi.fn(async () => { throw new Error("sem AudioWorklet"); }), stopProcessor: vi.fn(async () => {}), getProcessor: () => undefined } };
     await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
-    const ruido = within(barra).getByLabelText("Supressão de ruído do microfone");
+    const ajustes = within(await screen.findByRole("dialog", { name: "Ajustes de voz" }));
+    const ruido = ajustes.getByLabelText("Supressão de ruído do microfone");
     await userEvent.click(ruido);
     await userEvent.click(ruido);
-    expect(await within(barra).findByText(/não conseguiu ligar neste aparelho \(sem AudioWorklet\)/)).toBeTruthy();
+    expect(await ajustes.findByText(/não conseguiu ligar neste aparelho \(sem AudioWorklet\)/)).toBeTruthy();
   });
 
   it("supressão de ruído: se o navegador não muda a faixa em uso, reinicia e mantém o microfone aberto", async () => {
@@ -3231,7 +3249,8 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     sala().localParticipant.isMicrophoneEnabled = true;
     sala().localParticipant.setMicrophoneEnabled.mockClear();
     await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
-    await userEvent.click(within(barra).getByLabelText("Cancelamento de eco"));
+    const ajustes = within(await screen.findByRole("dialog", { name: "Ajustes de voz" }));
+    await userEvent.click(ajustes.getByLabelText("Cancelamento de eco"));
     await vi.waitFor(() => expect(restartTrack).toHaveBeenCalledWith(expect.objectContaining({ echoCancellation: false })));
     await vi.waitFor(() => expect(sala().localParticipant.setMicrophoneEnabled).toHaveBeenCalledWith(true));
   });
@@ -3517,6 +3536,7 @@ describe("administração: backups e limites", () => {
     });
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Administração" }));
     const secao = within(await screen.findByRole("region", { name: "Administração" }));
     expect((await secao.findByText(/Último backup automático/)).textContent).toContain("2 guardados");
     expect(secao.queryByRole("link", { name: "Baixar um backup agora" })).toBeNull(); // o link direto (GET) não existe mais
@@ -3543,12 +3563,14 @@ describe("administração: backups e limites", () => {
     stubApi(rotas(true, { "GET /api/admin/backups": () => ({ status: 200, body: { backups: [] } }) }));
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Administração" }));
     expect(await screen.findByText(/Ainda não há backup automático/)).toBeTruthy();
     cleanup();
 
     const calls = stubApi(rotas(false));
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Avisos" }));
     await screen.findByRole("region", { name: "Avisos" });
     expect(screen.queryByRole("region", { name: "Administração" })).toBeNull();
     expect(calls.some((c) => c.key.includes("/api/admin"))).toBe(false);
@@ -3919,6 +3941,7 @@ describe("notificações com o app fechado (cliente)", () => {
   }
   const abrirAvisos = async () => {
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Avisos" }));
     return within(await screen.findByRole("region", { name: "Avisos" }));
   };
 
@@ -4032,6 +4055,7 @@ describe("avisos de limite para a administradora (cliente)", () => {
     );
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Administração" }));
     const painel = within(await screen.findByLabelText("Uso e limites"));
     expect(painel.getByText(/3\.600 de 5\.000 \(72%\)/)).toBeTruthy();
     expect(painel.getByText(/12,3 de 50 GB|12.3 de 50 GB/)).toBeTruthy();
@@ -4205,6 +4229,7 @@ describe("entrar com Google ou GitHub (cliente)", () => {
     });
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Conta" }));
     const secao = within(await screen.findByRole("region", { name: "Contas vinculadas" }));
     expect(await secao.findByText("Google: vinculado ✓")).toBeTruthy();
     expect((secao.getByRole("link", { name: "Vincular GitHub" }) as HTMLAnchorElement).getAttribute("href")).toBe("/api/auth/oauth/github/start?mode=link");
@@ -4218,8 +4243,9 @@ describe("entrar com Google ou GitHub (cliente)", () => {
     stubApi({ "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }), "GET /api/servers": () => ({ status: 200, body: { servers: [{ id: 7, name: "Os Parças", ownerId: 1, channels: [{ id: 3, name: "geral" }] }] } }) });
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
-    await screen.findByRole("region", { name: "Aparência" });
-    expect(screen.queryByRole("region", { name: "Contas vinculadas" })).toBeNull();
+    await userEvent.click(await screen.findByRole("tab", { name: "Conta" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Minha conta" }));
+    expect(janela.queryByRole("region", { name: "Contas vinculadas" })).toBeNull();
   });
 });
 
@@ -4418,6 +4444,7 @@ describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convi
     const calls = stubApi(base(ana, dono, {}, [parcas, outro]));
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Conta" }));
     const janela = within(await screen.findByRole("dialog", { name: "Minha conta" }));
     await userEvent.click(janela.getByRole("button", { name: "Excluir minha conta…" }));
     const aviso = within(janela.getByRole("status", { name: "Servidores de que você é dono" }));
@@ -4443,6 +4470,7 @@ describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convi
     );
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Conta" }));
     const janela = within(await screen.findByRole("dialog", { name: "Minha conta" }));
     await userEvent.click(janela.getByRole("button", { name: "Excluir minha conta…" }));
     await userEvent.type(janela.getByLabelText(/Digite o seu usuário/), "beto");
