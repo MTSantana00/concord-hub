@@ -9,6 +9,11 @@ import { listMembers } from "../members.js";
 import { PROFILE_COLUMNS, toProfile, type ProfileRow } from "../profiles.js";
 import { normalizeEmail, type MailService } from "../mail.js";
 import { emailState } from "./email.js";
+import { WindowCounter } from "../rateLimit.js";
+
+/** Tentativas sem sucesso por conta (além do limite por endereço): depois disso a conta espera, venha de onde vier a tentativa. */
+export const LOGIN_FAILURES_PER_ACCOUNT = 10;
+const LOGIN_FAILURE_WINDOW_MS = 15 * 60_000;
 
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 const MIN_PASSWORD = 8;
@@ -25,8 +30,10 @@ interface UserRow {
   must_change_password: number;
 }
 
-export function authRouter(db: Db, cfg: AuthConfig, hub: Hub, inviteOnly = false, setupCode?: string, mail: MailService | null = null) {
+export function authRouter(db: Db, cfg: AuthConfig, hub: Hub, inviteOnly = false, setupCode?: string, mail: MailService | null = null, opts: { rateLimit?: boolean } = {}) {
   const router = Router();
+  // Conta por nome de usuário (exista ou não a conta, para não revelar quem existe); zera quando a senha certa entra
+  const failures = opts.rateLimit ? new WindowCounter(LOGIN_FAILURES_PER_ACCOUNT, LOGIN_FAILURE_WINDOW_MS) : null;
   const profileOf = (userId: number) => toProfile(db.prepare(`SELECT ${PROFILE_COLUMNS} FROM users u WHERE u.id = ?`).get(userId) as unknown as ProfileRow);
   const emailOf = (userId: number) => emailState(db, mail, userId);
   const isAdmin = (userId: number) => (db.prepare("SELECT is_admin FROM users WHERE id = ?").get(userId) as { is_admin: number } | undefined)?.is_admin === 1;
@@ -42,7 +49,9 @@ export function authRouter(db: Db, cfg: AuthConfig, hub: Hub, inviteOnly = false
             | undefined)
         : undefined;
     const usableInvite = !!invite && invite.used_by === null && !invite.revoked_at;
-    const firstAccount = (db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n === 0;
+    const countUsers = () => (db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
+    // Só uma prévia: a decisão de verdade (quem é a primeira conta) é tomada de novo dentro da transação, depois do bcrypt
+    let firstAccount = countUsers() === 0;
 
     // Servidor fechado: só cria conta quem veio por um convite que ainda vale
     if (inviteOnly) {
@@ -81,6 +90,14 @@ export function authRouter(db: Db, cfg: AuthConfig, hub: Hub, inviteOnly = false
     let joinedServer: number | null = null;
     db.exec("BEGIN");
     try {
+      // Dois cadastros ao mesmo tempo esperaram o bcrypt juntos: só quem chega aqui primeiro vira a primeira conta (administradora)
+      firstAccount = countUsers() === 0;
+      if (inviteOnly && !usableInvite && !firstAccount) {
+        // entrou pelo código da primeira conta, mas alguém criou a primeira conta no meio do caminho
+        db.exec("ROLLBACK");
+        res.status(403).json({ error: "O cadastro é só por convite. Peça um link de convite a um amigo." });
+        return;
+      }
       const result = db
         .prepare("INSERT INTO users (username, password_hash, is_admin, email_required) VALUES (?, ?, ?, ?)")
         .run(username, hash, firstAccount ? 1 : 0, mail?.enabled ? 1 : 0);
@@ -122,6 +139,14 @@ export function authRouter(db: Db, cfg: AuthConfig, hub: Hub, inviteOnly = false
       return;
     }
 
+    const key = username.toLowerCase();
+    // a tentativa conta ANTES do bcrypt: pedidos em paralelo não furam o limite; a senha certa zera a conta
+    const wait = failures?.hit(key) ?? 0;
+    if (wait > 0) {
+      res.set("Retry-After", String(wait));
+      res.status(429).json({ error: `Muitas tentativas de entrar nesta conta. Tente de novo em ${Math.ceil(wait / 60)} min.` });
+      return;
+    }
     const row = db
       .prepare("SELECT id, username, password_hash, token_version, must_change_password FROM users WHERE username = ?")
       .get(username) as UserRow | undefined;
@@ -130,6 +155,7 @@ export function authRouter(db: Db, cfg: AuthConfig, hub: Hub, inviteOnly = false
       res.status(401).json({ error: "Usuário ou senha inválidos" });
       return;
     }
+    failures?.clear(key);
 
     res.cookie(COOKIE_NAME, signToken(cfg, row.id, row.token_version), cookieOptions(cfg));
     res.json({ user: { id: row.id, username: row.username, isAdmin: isAdmin(row.id), mustChangePassword: row.must_change_password === 1, ...profileOf(row.id), ...emailOf(row.id) } });
@@ -176,6 +202,7 @@ export function authRouter(db: Db, cfg: AuthConfig, hub: Hub, inviteOnly = false
     const hash = await bcrypt.hash(next, 10);
     db.prepare("UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change_password = 0 WHERE id = ?").run(hash, userId);
     const { token_version } = db.prepare("SELECT token_version FROM users WHERE id = ?").get(userId) as { token_version: number };
+    hub.dropStaleSessions(userId); // as conexões em tempo real com o login antigo caem (este aparelho reconecta com o cookie novo)
     res.cookie(COOKIE_NAME, signToken(cfg, userId, token_version), cookieOptions(cfg));
     res.status(204).end();
   });
@@ -185,6 +212,7 @@ export function authRouter(db: Db, cfg: AuthConfig, hub: Hub, inviteOnly = false
     const userId = res.locals.userId as number;
     db.prepare("UPDATE users SET token_version = token_version + 1 WHERE id = ?").run(userId);
     const { token_version } = db.prepare("SELECT token_version FROM users WHERE id = ?").get(userId) as { token_version: number };
+    hub.dropStaleSessions(userId);
     res.cookie(COOKIE_NAME, signToken(cfg, userId, token_version), cookieOptions(cfg));
     res.status(204).end();
   });
@@ -211,6 +239,7 @@ export function authRouter(db: Db, cfg: AuthConfig, hub: Hub, inviteOnly = false
     const tempPassword = randomBytes(9).toString("base64url");
     const hash = await bcrypt.hash(tempPassword, 10);
     db.prepare("UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change_password = 1 WHERE id = ?").run(hash, target.id);
+    hub.dropStaleSessions(target.id);
     res.json({ username: target.username, tempPassword });
   });
 

@@ -25,7 +25,8 @@ import {
 import { can } from "../roles.js";
 import { canPostInChannel, sendBlock, type SendBlock } from "../channelAccess.js";
 import { READ_ONLY_ERROR, channelForMember } from "./messages.js";
-import { dmForParticipant } from "./dms.js";
+import { NO_SHARED_SERVER_ERROR, dmForParticipant, dmIsOpen } from "./dms.js";
+import { DEFAULT_UPLOAD_LIMITS, diskError, type UploadLimits } from "../uploadGuard.js";
 
 export const MAX_ATTACHMENT_BYTES = 8 * 1024 * 1024;
 const MAX_NAME = 120;
@@ -43,8 +44,10 @@ interface Ctx {
   publish: (event: unknown) => void;
   /** Pode fixar e desafixar: em canal, quem modera mensagens; em conversa direta, os dois. */
   canPin: boolean;
-  /** Pode escrever (canal somente leitura só para quem gerencia). */
+  /** Pode escrever (canal somente leitura só para quem gerencia; conversa direta só com servidor em comum). */
   canPost: boolean;
+  /** Por que não pode escrever (quando canPost é false). */
+  postError: string;
   /** Timeout ou modo lento que impede de enviar agora (null = pode enviar). */
   block: SendBlock | null;
 }
@@ -61,7 +64,7 @@ export function cleanFileName(raw: unknown): string {
  * Recursos extras das mensagens, iguais em canais e em conversas diretas:
  * anexos (e o download), reações, fixar, busca. Quem pode ler a conversa pode usar; fixar pede permissão.
  */
-export function richMessagesRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDir: string) {
+export function richMessagesRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDir: string, limits: UploadLimits = DEFAULT_UPLOAD_LIMITS) {
   const router = Router();
   const auth = requireAuth(cfg);
   const rawFile = express.raw({ type: () => true, limit: MAX_ATTACHMENT_BYTES });
@@ -81,6 +84,7 @@ export function richMessagesRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDir: 
         publish: (e) => hub.publishToChannel(ch.id, e),
         canPin: can(db, ch.server_id, userId, "manage_messages"),
         canPost: canPostInChannel(db, ch, userId),
+        postError: READ_ONLY_ERROR,
         block: sendBlock(db, ch, userId),
       };
     }
@@ -89,7 +93,7 @@ export function richMessagesRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDir: 
       res.status(404).json({ error: "Conversa não encontrada" });
       return null;
     }
-    return { target: { dmId: dm.id }, serverId: null, publish: (e) => hub.publishToUsers([dm.user_a, dm.user_b], e), canPin: true, canPost: true, block: null };
+    return { target: { dmId: dm.id }, serverId: null, publish: (e) => hub.publishToUsers([dm.user_a, dm.user_b], e), canPin: true, canPost: dmIsOpen(db, dm), postError: NO_SHARED_SERVER_ERROR, block: null };
   }
 
   const place = (t: Target) => (t.channelId !== undefined ? { channelId: t.channelId } : { dmId: t.dmId });
@@ -101,7 +105,7 @@ export function richMessagesRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDir: 
       const ctx = context(kind, req.params.id, userId, res);
       if (!ctx) return;
       if (!ctx.canPost) {
-        res.status(403).json({ error: READ_ONLY_ERROR });
+        res.status(403).json({ error: ctx.postError });
         return;
       }
       if (ctx.block) {
@@ -130,6 +134,12 @@ export function richMessagesRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDir: 
           res.status(400).json({ error: "Mensagem respondida não encontrada" });
           return;
         }
+      }
+
+      const disk = diskError(db, userId, body.length, mediaDir, limits);
+      if (disk) {
+        res.status(disk.status).json({ error: disk.error });
+        return;
       }
 
       const imageMime = detectAttachmentImage(body);

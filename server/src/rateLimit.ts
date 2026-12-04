@@ -24,6 +24,11 @@ export class WindowCounter {
     return 0;
   }
 
+  /** Esquece os acessos da chave (ex.: a senha certa entrou). */
+  clear(key: string) {
+    this.hits.delete(key);
+  }
+
   private sweep(t: number) {
     for (const [key, list] of this.hits) if (list.every((at) => t - at >= this.windowMs)) this.hits.delete(key);
   }

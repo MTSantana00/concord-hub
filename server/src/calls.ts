@@ -2,6 +2,11 @@ import type { WebSocket } from "ws";
 import type { Db } from "./db.js";
 import type { Hub } from "./hub.js";
 import { callRoomName } from "./mediaPool.js";
+import { WindowCounter } from "./rateLimit.js";
+import { NO_SHARED_SERVER_ERROR, shareAServer } from "./routes/dms.js";
+
+/** Quantas chamadas a mesma pessoa pode começar por minuto (evita encher alguém de toques e notificações). */
+export const CALL_STARTS_PER_MINUTE = 6;
 
 export const RING_MS = 30_000;
 
@@ -28,11 +33,17 @@ export class CallRooms {
   /** Em qual conversa cada pessoa está chamando, sendo chamada ou falando. */
   private byUser = new Map<number, number>();
 
+  /** Limite de chamadas começadas por pessoa (ligado em produção; os testes desligam, como os outros limites). */
+  private starts: WindowCounter | null;
+
   constructor(
     private db: Db,
     private hub: Hub,
     private ringMs = RING_MS,
-  ) {}
+    limitStarts = false,
+  ) {
+    this.starts = limitStarts ? new WindowCounter(CALL_STARTS_PER_MINUTE, 60_000) : null;
+  }
 
   private user(id: number) {
     return this.db.prepare("SELECT id, username FROM users WHERE id = ?").get(id) as { id: number; username: string };
@@ -47,7 +58,11 @@ export class CallRooms {
     if (!dm) return "Conversa não encontrada";
 
     const calleeId = dm.user_a === userId ? dm.user_b : dm.user_a;
+    // banido ou expulso do único servidor em comum: a conversa fica só para leitura, sem ligar
+    if (!shareAServer(this.db, userId, calleeId)) return NO_SHARED_SERVER_ERROR.replace("enviar mensagens", "ligar");
     if (this.byUser.has(userId)) return "Você já está em uma chamada";
+    const wait = this.starts?.hit(String(userId)) ?? 0;
+    if (wait > 0) return `Você começou chamadas demais em pouco tempo. Tente de novo em ${wait} s.`;
     if (this.byUser.has(calleeId)) return "A pessoa está ocupada em outra chamada";
     // offline, mas com o celular/PC assinado nas notificações: dá para tocar por notificação (e abrir já com a chamada)
     if (!this.hub.isOnline(calleeId) && !this.hub.push?.canNotifyCall(calleeId)) return "A pessoa está offline";

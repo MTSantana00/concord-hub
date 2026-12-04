@@ -132,6 +132,7 @@ describe("esqueci a senha", () => {
   it("recebe o código com o nome de usuário, troca a senha, entra logo e os logins antigos caem", async () => {
     const { app, sent, lastCode, ana } = await accountWithEmail();
     expect((await request(app).post("/api/auth/forgot").send({ email: "ANA@exemplo.com" })).status).toBe(204);
+    await vi_waitFor(() => sent[sent.length - 1].subject.includes("recuperar")); // o código sai em segundo plano
     const mail = sent[sent.length - 1];
     expect(mail.to).toBe("ana@exemplo.com");
     expect(mail.text).toContain('"ana"');

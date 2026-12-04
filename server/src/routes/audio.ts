@@ -8,7 +8,8 @@ import type { Hub } from "../hub.js";
 import { addAudioMessage, deleteMessage, type Target } from "../messageStore.js";
 import { canPostInChannel, sendBlock } from "../channelAccess.js";
 import { READ_ONLY_ERROR, channelForMember } from "./messages.js";
-import { dmForParticipant } from "./dms.js";
+import { NO_SHARED_SERVER_ERROR, dmForParticipant, dmIsOpen } from "./dms.js";
+import { DEFAULT_UPLOAD_LIMITS, diskError, type UploadLimits } from "../uploadGuard.js";
 
 export const MAX_AUDIO_BYTES = 5 * 1024 * 1024;
 export const MAX_AUDIO_MS = 5 * 60 * 1000;
@@ -39,7 +40,7 @@ function parseDuration(raw: unknown): number | null {
  *  POST /api/channels/:id/audio?ms=N   e   POST /api/dms/:id/audio?ms=N   (corpo = o arquivo)
  *  GET  /api/audio/:messageId          (só quem pode ler a conversa)
  */
-export function audioRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string) {
+export function audioRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string, limits: UploadLimits = DEFAULT_UPLOAD_LIMITS) {
   const router = Router();
   const auth = requireAuth(cfg);
   const rawBody = express.raw({ type: (req) => (req.headers["content-type"] ?? "").startsWith("audio/"), limit: MAX_AUDIO_BYTES });
@@ -56,10 +57,18 @@ export function audioRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string)
       res.status(415).json({ error: "Envie um áudio WebM, MP4 ou Ogg" });
       return null;
     }
+    const body = req.body as Buffer;
+    const disk = diskError(db, userId, body.length, audioDir, limits);
+    if (disk) {
+      res.status(disk.status).json({ error: disk.error });
+      return null;
+    }
     const message = addAudioMessage(db, target, userId, durationMs, mime, serverId);
+    // o tamanho entra em att_size (sem att_name, então não vira anexo) para contar na cota diária
+    db.prepare("UPDATE messages SET att_size = ? WHERE id = ?").run(body.length, message.id);
     try {
       await mkdir(resolve(audioDir), { recursive: true });
-      await writeFile(audioPath(audioDir, message.id), req.body as Buffer);
+      await writeFile(audioPath(audioDir, message.id), body);
     } catch {
       deleteMessage(db, message.id);
       res.status(500).json({ error: "Não foi possível guardar o áudio" });
@@ -96,6 +105,10 @@ export function audioRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string)
     const dm = dmForParticipant(db, Number(req.params.id), me);
     if (!dm) {
       res.status(404).json({ error: "Conversa não encontrada" });
+      return;
+    }
+    if (!dmIsOpen(db, dm)) {
+      res.status(403).json({ error: NO_SHARED_SERVER_ERROR });
       return;
     }
     const message = await store(req, res, { dmId: dm.id }, me, null);

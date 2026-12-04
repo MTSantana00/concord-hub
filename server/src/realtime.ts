@@ -1,15 +1,22 @@
-import type { Server } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
-import { COOKIE_NAME, userIdFromToken, type AuthConfig } from "./auth.js";
-import type { Hub } from "./hub.js";
+import { COOKIE_NAME, sessionFromToken, type AuthConfig } from "./auth.js";
+import { MAX_SOCKETS_PER_USER, type Hub } from "./hub.js";
 
 const PING_MS = 30_000;
 
 function readCookie(header: string | undefined, name: string): string | undefined {
   for (const part of (header ?? "").split(";")) {
     const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0 && part.slice(0, i).trim() === name) {
+      // Cookie malformado (ex.: "%") não pode derrubar o servidor: decodeURIComponent lança URIError
+      try {
+        return decodeURIComponent(part.slice(i + 1).trim());
+      } catch {
+        return undefined;
+      }
+    }
   }
   return undefined;
 }
@@ -75,6 +82,18 @@ export function attachRealtime(server: Server, hub: Hub, baseCfg: AuthConfig) {
   const alive = new WeakMap<WebSocket, boolean>();
 
   server.on("upgrade", (req, socket, head) => {
+    // Qualquer erro aqui (endereço ou cabeçalho malformado) só derruba ESTA conexão, nunca o servidor
+    try {
+      upgrade(req, socket, head);
+    } catch (err) {
+      console.error("Falha ao abrir WebSocket:", err instanceof Error ? err.message : err);
+      socket.destroy();
+    }
+  });
+
+  function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
+    // Sem ouvinte de erro, um ECONNRESET no meio da recusa viraria exceção não tratada
+    if (socket.listenerCount("error") === 0) socket.on("error", () => socket.destroy());
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
     if (pathname !== "/ws") {
       socket.destroy();
@@ -88,15 +107,26 @@ export function attachRealtime(server: Server, hub: Hub, baseCfg: AuthConfig) {
       return;
     }
 
-    const userId = userIdFromToken(cfg, readCookie(req.headers.cookie, COOKIE_NAME));
-    if (userId === null) {
+    const session = sessionFromToken(cfg, readCookie(req.headers.cookie, COOKIE_NAME));
+    if (session === null) {
       reject(socket, "401 Unauthorized");
+      return;
+    }
+    const { userId, version } = session;
+    // Com senha temporária, nada de tempo real até trocar (o app mostra só a tela de troca)
+    if (hub.mustChangePassword(userId)) {
+      reject(socket, "403 Forbidden");
+      return;
+    }
+    // Abas/aparelhos demais da mesma pessoa: recusa a conexão nova
+    if (hub.connectionCount(userId) >= MAX_SOCKETS_PER_USER) {
+      reject(socket, "429 Too Many Requests");
       return;
     }
 
     wss.handleUpgrade(req, socket, head, (ws) => {
       alive.set(ws, true);
-      hub.add(userId, ws);
+      hub.add(userId, ws, version);
       hub.calls.onConnect(userId, ws);
       ws.on("pong", () => alive.set(ws, true));
       ws.on("close", () => {
@@ -105,9 +135,15 @@ export function attachRealtime(server: Server, hub: Hub, baseCfg: AuthConfig) {
         hub.remove(userId, ws);
       });
       ws.on("error", () => ws.terminate());
-      ws.on("message", (raw, isBinary) => handleClientMessage(hub, userId, ws, raw, isBinary));
+      ws.on("message", (raw, isBinary) => {
+        try {
+          handleClientMessage(hub, userId, ws, raw, isBinary);
+        } catch (err) {
+          console.error("Erro ao tratar mensagem do WebSocket:", err instanceof Error ? err.message : err);
+        }
+      });
     });
-  });
+  }
 
   // Derruba conexões que sumiram sem avisar (rede caiu, aba morreu)
   const timer = setInterval(() => {

@@ -32,7 +32,7 @@ export function dmForParticipant(db: Db, dmId: number, userId: number) {
     .get(dmId, userId, userId) as DmRow | undefined;
 }
 
-function shareAServer(db: Db, a: number, b: number): boolean {
+export function shareAServer(db: Db, a: number, b: number): boolean {
   return !!db
     .prepare(
       `SELECT 1 FROM members m1 JOIN members m2 ON m2.server_id = m1.server_id
@@ -40,6 +40,14 @@ function shareAServer(db: Db, a: number, b: number): boolean {
     )
     .get(a, b);
 }
+
+/**
+ * A conversa ainda aceita mensagens novas: os dois continuam dividindo algum servidor.
+ * Quem foi banido ou expulso (ou saiu) do único servidor em comum ainda lê o histórico, mas não envia, não edita e não liga.
+ */
+export const dmIsOpen = (db: Db, dm: { user_a: number; user_b: number }) => shareAServer(db, dm.user_a, dm.user_b);
+
+export const NO_SHARED_SERVER_ERROR = "Vocês não estão mais em nenhum servidor em comum: não dá para enviar mensagens nesta conversa.";
 
 export function dmsRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string) {
   const router = Router();
@@ -109,6 +117,10 @@ export function dmsRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string) {
       res.status(404).json({ error: "Conversa não encontrada" });
       return;
     }
+    if (!dmIsOpen(db, dm)) {
+      res.status(403).json({ error: NO_SHARED_SERVER_ERROR });
+      return;
+    }
 
     const typed = parseContent(req.body?.content);
     if (typed === null) {
@@ -143,6 +155,10 @@ export function dmsRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string) {
     }
     if (author !== me) {
       res.status(403).json({ error: "Só o autor pode editar a mensagem" });
+      return;
+    }
+    if (!dmIsOpen(db, dm)) {
+      res.status(403).json({ error: NO_SHARED_SERVER_ERROR });
       return;
     }
     if (isAudioMessage(db, Number(req.params.messageId))) {

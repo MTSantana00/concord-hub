@@ -37,9 +37,9 @@ describe("limite de envios simultâneos", () => {
     expect(recusado.body.error).toMatch(/outros arquivos/);
     expect((await beto.agent.get(`/api/channels/${channelId}/messages`)).status).toBe(200); // o resto do app não é afetado
 
-    abertos[0].destroy(); // quem desiste no meio libera a vaga
+    abertos[0].destroy(); // quem desiste no meio libera a vaga (da Ana)
     await pause(300);
-    const ok = await beto.agent.post(url).query({ name: "b.txt" }).set("Content-Type", "application/octet-stream").send(Buffer.from("x"));
+    const ok = await ana.agent.post(url).query({ name: "b.txt" }).set("Content-Type", "application/octet-stream").send(Buffer.from("x"));
     expect(ok.status).toBe(201);
     for (const s of abertos) s.destroy();
   });

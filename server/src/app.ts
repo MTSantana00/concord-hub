@@ -7,6 +7,8 @@ import { UsageMeter, type MeterOptions } from "./usage.js";
 import { PushService, type PushConfig, type Sender } from "./push.js";
 import { LIMITS, limiter } from "./rateLimit.js";
 import { uploadGate } from "./uploadGate.js";
+import { DEFAULT_UPLOAD_LIMITS, uploadPrecheck, type UploadLimits } from "./uploadGuard.js";
+import { catchAsyncErrors, errorHandler } from "./asyncErrors.js";
 import { oauthRouter } from "./routes/oauth.js";
 import type { Providers } from "./oauth.js";
 import { pushRouter } from "./routes/push.js";
@@ -80,17 +82,19 @@ export interface AppDeps extends AuthConfig {
   pushSender?: Sender;
   /** Envio de e-mail (SMTP). Sem ele, não há e-mail no cadastro nem "esqueci a senha": o app funciona como antes. */
   mailer?: Mailer | null;
+  /** Cota diária de arquivos por pessoa e espaço livre mínimo no disco (padrão: 150 MB/dia e 256 MB livres). */
+  uploadLimits?: UploadLimits;
 }
 
 const devMediaPool = () => new MediaPool({ primary: null, fallback: { url: "ws://localhost:7880", apiKey: "devkey", apiSecret: "secret" } }, async () => true);
 
-export function createApp({ db, offlineGraceMs, ringMs, audioDir, imagesDir, mediaPool = devMediaPool(), makeRoomService, inviteOnly, inviteLimit = DEFAULT_INVITE_LIMIT, setupCode, clientDir, linkFetcher, rateLimit = true, trustProxy = 0, backupDir, push = null, pushSender, securityHeaders, usage, oauth, mailer = null, ...baseAuth }: AppDeps) {
+export function createApp({ db, offlineGraceMs, ringMs, audioDir, imagesDir, mediaPool = devMediaPool(), makeRoomService, inviteOnly, inviteLimit = DEFAULT_INVITE_LIMIT, setupCode, clientDir, linkFetcher, rateLimit = true, trustProxy = 0, backupDir, push = null, pushSender, securityHeaders, usage, oauth, mailer = null, uploadLimits = DEFAULT_UPLOAD_LIMITS, ...baseAuth }: AppDeps) {
   const audioFolder = audioDir ?? mkdtempSync(join(tmpdir(), "concord-audio-"));
   const imagesFolder = imagesDir ?? mkdtempSync(join(tmpdir(), "concord-images-"));
   const app = express();
   if (trustProxy > 0) app.set("trust proxy", trustProxy);
-  const hub = new Hub(db, offlineGraceMs, ringMs);
-  const authConfig: AuthConfig = { ...baseAuth, tokenVersion: (id) => hub.tokenVersion(id) };
+  const hub = new Hub(db, offlineGraceMs, ringMs, { callStartLimit: rateLimit });
+  const authConfig: AuthConfig = { ...baseAuth, tokenVersion: (id) => hub.tokenVersion(id), mustChangePassword: (id) => hub.mustChangePassword(id) };
   app.locals.hub = hub;
   const pushService = new PushService(db, hub, push, pushSender ?? undefined);
   hub.push = pushService;
@@ -148,16 +152,16 @@ export function createApp({ db, offlineGraceMs, ringMs, audioDir, imagesDir, med
   app.post("/api/auth/email/verify", auth, limiter(LIMITS.reset, rateLimit));
   app.post("/api/invites/:code/join", limiter(LIMITS.joinInvite, rateLimit));
   app.post(["/api/channels/:id/messages", "/api/dms/:id/messages", "/api/channels/:id/polls"], auth, limiter(LIMITS.text, rateLimit));
-  app.post(["/api/channels/:id/attachments", "/api/dms/:id/attachments", "/api/channels/:id/audio", "/api/dms/:id/audio"], auth, limiter(LIMITS.uploads, rateLimit), uploadGate());
+  app.post(["/api/channels/:id/attachments", "/api/dms/:id/attachments", "/api/channels/:id/audio", "/api/dms/:id/audio"], auth, limiter(LIMITS.uploads, rateLimit), uploadPrecheck(db, audioFolder, uploadLimits), uploadGate());
   app.post(["/api/channels/:id/messages/:messageId/reactions", "/api/dms/:id/messages/:messageId/reactions", "/api/channels/:id/messages/:messageId/vote"], auth, limiter(LIMITS.reactions, rateLimit));
 
   app.use("/api/push", pushRouter(authConfig, pushService));
   app.use("/api/admin", adminRouter(db, authConfig, backupDir ?? join(tmpdir(), "concord-no-backups"), meter));
   app.use("/api/auth/oauth", limiter(LIMITS.oauth, rateLimit), oauthRouter(db, authConfig, hub, { providers: oauth?.providers ?? {}, publicUrl: oauth?.publicUrl ?? null, inviteOnly: !!inviteOnly, setupCode }));
   const mail = new MailService(db, mailer, baseAuth.jwtSecret, oauth?.publicUrl ?? null);
-  app.use("/api/auth", emailRouter(db, authConfig, mail));
+  app.use("/api/auth", emailRouter(db, authConfig, mail, hub));
   app.use("/api/auth", deleteAccountRouter(db, authConfig, hub, audioFolder, imagesFolder, mail));
-  app.use("/api/auth", authRouter(db, authConfig, hub, inviteOnly, setupCode, mail));
+  app.use("/api/auth", authRouter(db, authConfig, hub, inviteOnly, setupCode, mail, { rateLimit }));
   app.use("/api/servers", serversRouter(db, authConfig, hub));
   app.use("/api/servers", rolesRouter(db, authConfig, hub));
   app.use("/api/servers", serverProfileRouter(db, authConfig, hub, imagesFolder));
@@ -178,8 +182,8 @@ export function createApp({ db, offlineGraceMs, ringMs, audioDir, imagesDir, med
     res.json({ preview: await previewFor(db, raw, linkFetcher) });
   });
   app.use("/api", unreadRouter(db, authConfig, hub));
-  app.use("/api", richMessagesRouter(db, authConfig, hub, audioFolder));
-  app.use("/api", audioRouter(db, authConfig, hub, audioFolder));
+  app.use("/api", richMessagesRouter(db, authConfig, hub, audioFolder, uploadLimits));
+  app.use("/api", audioRouter(db, authConfig, hub, audioFolder, uploadLimits));
 
   // Cliente compilado: arquivos estáticos e, para qualquer outro endereço (ex.: /convite/abc), o index.html
   if (clientDir && existsSync(resolve(clientDir, "index.html"))) {
@@ -201,6 +205,10 @@ export function createApp({ db, offlineGraceMs, ringMs, audioDir, imagesDir, med
       res.sendFile(resolve(dir, "index.html"));
     });
   }
+
+  // Erro numa rota assíncrona vira resposta 500 (e log), em vez de derrubar o processo inteiro
+  catchAsyncErrors(app);
+  app.use(errorHandler);
 
   return app;
 }

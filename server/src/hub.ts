@@ -7,6 +7,10 @@ import type { PushService } from "./push.js";
 import { VoiceRooms } from "./voice.js";
 
 const DEFAULT_OFFLINE_GRACE_MS = 3000;
+/** Abas e aparelhos abertos ao mesmo tempo por pessoa; além disso a conexão nova é recusada. */
+export const MAX_SOCKETS_PER_USER = 10;
+/** Código de fechamento quando o login da conexão deixou de valer (senha trocada, "sair de todos"...). O app reconecta sozinho. */
+export const CLOSE_SESSION_ENDED = 4003;
 
 /**
  * Guarda as conexões WebSocket abertas por usuário, envia eventos aos membros de um servidor
@@ -14,6 +18,8 @@ const DEFAULT_OFFLINE_GRACE_MS = 3000;
  */
 export class Hub {
   private sockets = new Map<number, Set<WebSocket>>();
+  /** Versão do login com que cada conexão entrou (para derrubar as antigas quando a versão sobe). */
+  private socketVersion = new WeakMap<WebSocket, number>();
   /** Quem perdeu a última conexão e está na "carência" antes de ser anunciado como offline. */
   private pendingOffline = new Map<number, ReturnType<typeof setTimeout>>();
 
@@ -32,9 +38,10 @@ export class Hub {
     private db: Db,
     private offlineGraceMs = DEFAULT_OFFLINE_GRACE_MS,
     ringMs?: number,
+    opts: { callStartLimit?: boolean } = {},
   ) {
     this.voice = new VoiceRooms(db, this);
-    this.calls = new CallRooms(db, this, ringMs);
+    this.calls = new CallRooms(db, this, ringMs, opts.callStartLimit ?? false);
   }
 
   /** Versão atual do login da pessoa (null se a conta não existe). */
@@ -43,9 +50,31 @@ export class Hub {
     return row ? row.token_version : null;
   }
 
+  /** A pessoa está com senha temporária (dada pela administradora) e ainda não trocou. */
+  mustChangePassword(userId: number): boolean {
+    const row = this.db.prepare("SELECT must_change_password FROM users WHERE id = ?").get(userId) as { must_change_password: number } | undefined;
+    return row?.must_change_password === 1;
+  }
+
   /** Há alguma aba/aparelho com o app aberto agora (sem contar a carência de offline). */
   hasConnection(userId: number): boolean {
     return this.sockets.has(userId);
+  }
+
+  /** Quantas conexões abertas a pessoa tem agora. */
+  connectionCount(userId: number): number {
+    return this.sockets.get(userId)?.size ?? 0;
+  }
+
+  /**
+   * O login da pessoa mudou de versão (trocou a senha, "sair de todos", senha redefinida): fecha as conexões
+   * que entraram com uma versão antiga. Quem ainda tem um cookie válido (o aparelho que fez a troca) reconecta sozinho.
+   */
+  dropStaleSessions(userId: number) {
+    const current = this.tokenVersion(userId);
+    for (const ws of [...(this.sockets.get(userId) ?? [])]) {
+      if (current === null || this.socketVersion.get(ws) !== current) ws.close(CLOSE_SESSION_ENDED, "sessão encerrada");
+    }
   }
 
   /** A conta foi excluída: fecha todas as conexões abertas da pessoa. */
@@ -66,7 +95,8 @@ export class Hub {
     return this.sockets.has(userId) || this.pendingOffline.has(userId);
   }
 
-  add(userId: number, ws: WebSocket) {
+  add(userId: number, ws: WebSocket, version = 0) {
+    this.socketVersion.set(ws, version);
     const pending = this.pendingOffline.get(userId);
     if (pending) {
       // Voltou durante a carência: nunca chegou a ser anunciado como offline

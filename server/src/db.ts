@@ -1,3 +1,5 @@
+import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { seedRoles } from "./roles.js";
 
@@ -279,11 +281,46 @@ function hasTable(db: Db, name: string): boolean {
   return !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
 }
 
-export function openDb(path = ":memory:"): Db {
+export interface OpenOptions {
+  /** Pasta onde fica a cópia feita ANTES de migrar um banco antigo (sem ela, migra sem cópia: testes e banco em memória). */
+  backupDir?: string;
+  /**
+   * Se não houver nenhuma administradora, a conta mais antiga vira administradora (ADMIN_AUTO_PROMOTE=true).
+   * Desligado por padrão: só acontece sozinho na migração que criou o campo is_admin (bancos de antes da versão 5).
+   */
+  promoteOldestAdmin?: boolean;
+  now?: Date;
+}
+
+/** Cópias de antes da migração ficam no máximo 14 dias, como os backups automáticos (política de privacidade). */
+const PRE_MIGRATION_KEEP_MS = 14 * 24 * 60 * 60 * 1000;
+const PRE_MIGRATION_NAME = /^pre-migracao-v\d+-para-v\d+-\d{8}-\d{6}\.db$/;
+
+const stamp = (d: Date) => d.toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+
+/** Copia o banco (VACUUM INTO, consistente) para a pasta de backups antes de mudar o formato. Lança se não conseguir. */
+function backupBeforeMigration(db: Db, dir: string, from: number, now: Date): string {
+  mkdirSync(resolve(dir), { recursive: true });
+  for (const name of readdirSync(dir)) {
+    if (PRE_MIGRATION_NAME.test(name) && now.getTime() - statSync(join(dir, name)).mtimeMs > PRE_MIGRATION_KEEP_MS) rmSync(join(dir, name), { force: true });
+  }
+  const file = resolve(dir, `pre-migracao-v${from}-para-v${SCHEMA_VERSION}-${stamp(now)}.db`);
+  db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+  return file;
+}
+
+export function openDb(path = ":memory:", opts: OpenOptions = {}): Db {
   const db = new sqlite.DatabaseSync(path);
   db.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;");
 
   const { user_version } = db.prepare("PRAGMA user_version").get() as { user_version: number };
+  // Banco que já tem dados e vai mudar de formato: primeiro a cópia. Se a cópia falhar, nada é migrado (o erro sobe).
+  if (user_version < SCHEMA_VERSION && opts.backupDir && hasTable(db, "users")) {
+    const file = backupBeforeMigration(db, opts.backupDir, user_version, opts.now ?? new Date());
+    console.log(`Cópia do banco antes da migração (v${user_version} -> v${SCHEMA_VERSION}): ${file}`);
+  }
+  // O campo is_admin nasce na migração v4 -> v5: só nela a conta mais antiga vira administradora automaticamente
+  const hadAdminColumn = hasTable(db, "users") && (db.prepare("PRAGMA table_info(users)").all() as { name: string }[]).some((c) => c.name === "is_admin");
   // Banco criado antes das DMs: guarda a tabela velha de lado para copiar as mensagens
   const legacyMessages = user_version < 1 && hasTable(db, "messages");
 
@@ -371,10 +408,14 @@ export function openDb(path = ":memory:"): Db {
     addColumn("users", "email_verified_at", "TEXT");
     addColumn("users", "email_required", "INTEGER NOT NULL DEFAULT 0");
     db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email COLLATE NOCASE) WHERE email IS NOT NULL");
-    // A primeira conta criada é a administradora da plataforma
-    db.exec(
-      "UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1)",
-    );
+    // A primeira conta criada é a administradora da plataforma. Promover a conta mais antiga quando não há nenhuma
+    // administradora só acontece na migração que criou o campo, ou com configuração explícita (ADMIN_AUTO_PROMOTE=true):
+    // se a administradora sumir por engano, ninguém vira administradora sozinho ao reiniciar.
+    if (!hadAdminColumn || opts.promoteOldestAdmin) {
+      db.exec(
+        "UPDATE users SET is_admin = 1 WHERE id = (SELECT MIN(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE is_admin = 1)",
+      );
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (err) {

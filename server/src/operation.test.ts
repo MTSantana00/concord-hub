@@ -61,10 +61,11 @@ describe("limites anti-spam", () => {
 
   it("entrar: a 21ª tentativa em 15 min é recusada, mesmo com a senha certa; contas: 10 por hora", async () => {
     const { app } = await start({ rateLimit: true });
+    // um nome diferente a cada tentativa: aqui o que se testa é o limite por endereço (o por conta tem teste próprio)
     for (let i = 0; i < 20; i++) {
-      expect((await request(app).post("/api/auth/login").send({ username: "nao-existe", password: "errada-errada" })).status).toBe(401);
+      expect((await request(app).post("/api/auth/login").send({ username: `nao-existe-${i}`, password: "errada-errada" })).status).toBe(401);
     }
-    const bloqueada = await request(app).post("/api/auth/login").send({ username: "nao-existe", password: "errada-errada" });
+    const bloqueada = await request(app).post("/api/auth/login").send({ username: "nao-existe-20", password: "errada-errada" });
     expect(bloqueada.status).toBe(429);
     expect(bloqueada.body.error).toMatch(/Muitas tentativas de entrar/);
 

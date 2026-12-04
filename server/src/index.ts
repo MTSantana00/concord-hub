@@ -9,6 +9,12 @@ import { openDb } from "./db.js";
 import { connectSources, loadMediaConfig } from "./mediaConfig.js";
 import { MediaPool } from "./mediaPool.js";
 import { attachRealtime } from "./realtime.js";
+import { uploadLimitsFromEnv } from "./uploadGuard.js";
+
+// Promessa rejeitada sem tratamento: registra no log em vez de derrubar o servidor (as rotas já passam erros ao tratador do Express)
+process.on("unhandledRejection", (reason) => {
+  console.error("Promessa rejeitada sem tratamento:", reason instanceof Error ? (reason.stack ?? reason.message) : reason);
+});
 
 // SERVER_PORT (e não PORT) para não colidir com a porta do Vite no dev
 const port = Number(process.env.SERVER_PORT ?? 3001);
@@ -66,8 +72,9 @@ if (isProduction && jwtSecret.length < 32) console.warn("AVISO: JWT_SECRET tem m
 const securityHeaders = isProduction ? { connect: connectSources([mediaCfg.primary?.url, mediaCfg.fallback.url].filter((u): u is string => !!u)) } : undefined;
 
 const authConfig = { jwtSecret, secureCookies: isProduction };
-const db = openDb(dbPath);
-const app = createApp({ db, backupDir, trustProxy, push, securityHeaders, oauth: buildProviders(process.env), mailer: smtpMailerFromEnv(process.env), usage: { dataDir: dirname(dbPath), minutesLimit: Number(process.env.LIVEKIT_MINUTES_LIMIT ?? 5000), gbLimit: Number(process.env.LIVEKIT_GB_LIMIT ?? 50) }, audioDir, imagesDir, mediaPool, inviteOnly, inviteLimit, setupCode, clientDir, ...authConfig });
+// Antes de migrar um banco antigo, a cópia vai para a pasta de backups; promoção automática de administradora só se pedida
+const db = openDb(dbPath, { backupDir, promoteOldestAdmin: process.env.ADMIN_AUTO_PROMOTE === "true" });
+const app = createApp({ db, backupDir, trustProxy, push, securityHeaders, oauth: buildProviders(process.env), mailer: smtpMailerFromEnv(process.env), usage: { dataDir: dirname(dbPath), minutesLimit: Number(process.env.LIVEKIT_MINUTES_LIMIT ?? 5000), gbLimit: Number(process.env.LIVEKIT_GB_LIMIT ?? 50) }, audioDir, imagesDir, mediaPool, inviteOnly, inviteLimit, setupCode, clientDir, uploadLimits: uploadLimitsFromEnv(process.env), ...authConfig });
 const server = app.listen(port, () => {
   console.log(`Servidor ouvindo em http://localhost:${port}`);
 });

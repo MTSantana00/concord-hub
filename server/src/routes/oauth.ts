@@ -42,12 +42,15 @@ export function oauthRouter(db: Db, cfg: AuthConfig, hub: Hub, deps: OAuthDeps) 
     const { maxAge: _m, ...o } = flowCookie(0);
     res.clearCookie(name, o);
   };
-  const sign = (payload: object, seconds: number) => jwt.sign(payload, cfg.jwtSecret, { expiresIn: seconds, algorithm: "HS256" });
-  const read = (token: unknown, purpose: string): Record<string, any> | null => {
+  // Os cookies do login externo usam o mesmo segredo da sessão, mas com `typ` próprio ("oauth-flow"/"oauth-pending")
+  // e SEM o campo `sub`: nunca valem como sessão (auth.ts recusa qualquer typ diferente de "session").
+  const sign = (purpose: "oauth" | "pending", payload: object, seconds: number) =>
+    jwt.sign({ ...payload, typ: `oauth-${purpose === "oauth" ? "flow" : "pending"}`, pur: purpose }, cfg.jwtSecret, { expiresIn: seconds, algorithm: "HS256" });
+  const read = (token: unknown, purpose: "oauth" | "pending"): Record<string, any> | null => {
     if (typeof token !== "string") return null;
     try {
       const p = jwt.verify(token, cfg.jwtSecret, { algorithms: ["HS256"] }) as Record<string, any>;
-      return p.pur === purpose ? p : null;
+      return p.pur === purpose && p.typ === `oauth-${purpose === "oauth" ? "flow" : "pending"}` ? p : null;
     } catch {
       return null;
     }
@@ -84,7 +87,7 @@ export function oauthRouter(db: Db, cfg: AuthConfig, hub: Hub, deps: OAuthDeps) 
     const invite = typeof req.query.invite === "string" && INVITE_RE.test(req.query.invite) ? req.query.invite : null;
     const state = randomToken();
     const verifier = randomToken();
-    res.cookie(FLOW_COOKIE, sign({ pur: "oauth", st: state, v: verifier, p: provider.name, inv: invite, mode, uid }, FLOW_SECONDS), flowCookie(FLOW_SECONDS));
+    res.cookie(FLOW_COOKIE, sign("oauth", { st: state, v: verifier, p: provider.name, inv: invite, mode, uid }, FLOW_SECONDS), flowCookie(FLOW_SECONDS));
     res.redirect(302, provider.authorizeUrl({ state, challenge: challengeOf(verifier), redirectUri: `${publicUrl}/api/auth/oauth/${provider.name}/callback` }));
   });
 
@@ -129,7 +132,7 @@ export function oauthRouter(db: Db, cfg: AuthConfig, hub: Hub, deps: OAuthDeps) 
       return go(res, "");
     }
     if (!signupAllowed(flow.inv)) return go(res, "?oauth_erro=sem-convite");
-    res.cookie(PENDING_COOKIE, sign({ pur: "pending", p: provider.name, sub: profile.subject, nick: profile.suggestedNick, inv: flow.inv ?? null }, PENDING_SECONDS), flowCookie(PENDING_SECONDS));
+    res.cookie(PENDING_COOKIE, sign("pending", { p: provider.name, ext: profile.subject, nick: profile.suggestedNick, inv: flow.inv ?? null }, PENDING_SECONDS), flowCookie(PENDING_SECONDS));
     return go(res, "?oauth=apelido");
   });
 
@@ -145,7 +148,7 @@ export function oauthRouter(db: Db, cfg: AuthConfig, hub: Hub, deps: OAuthDeps) 
 
   router.post("/complete", (req, res) => {
     const p = read(req.cookies?.[PENDING_COOKIE], "pending");
-    if (!p || !(PROVIDER_NAMES as string[]).includes(p.p)) {
+    if (!p || !(PROVIDER_NAMES as string[]).includes(p.p) || typeof p.ext !== "string" || p.ext === "") {
       res.status(410).json({ error: "O cadastro expirou. Entre de novo com o Google ou o GitHub." });
       return;
     }
@@ -164,7 +167,7 @@ export function oauthRouter(db: Db, cfg: AuthConfig, hub: Hub, deps: OAuthDeps) 
     db.exec("BEGIN");
     try {
       id = Number(db.prepare("INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?)").run(username, NO_PASSWORD, firstAccount ? 1 : 0).lastInsertRowid);
-      db.prepare("INSERT INTO identities (provider, subject, user_id) VALUES (?, ?, ?)").run(p.p, p.sub, id);
+      db.prepare("INSERT INTO identities (provider, subject, user_id) VALUES (?, ?, ?)").run(p.p, String(p.ext), id);
       if (usableInvite(p.inv)) {
         const accepted = acceptInvite(db, p.inv, id);
         if (!accepted.ok) {

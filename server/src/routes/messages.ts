@@ -2,7 +2,7 @@ import { Router } from "express";
 import { removeAudioFile } from "../audioFiles.js";
 import { logAction } from "../audit.js";
 import { can } from "../roles.js";
-import { canPostInChannel, canSeeChannel, sendBlock } from "../channelAccess.js";
+import { canPostInChannel, canSeeChannel, sendBlock, timeoutLeft } from "../channelAccess.js";
 import { runCommand } from "../commands.js";
 import { requireAuth, type AuthConfig } from "../auth.js";
 import type { Db } from "../db.js";
@@ -104,6 +104,13 @@ export function messagesRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: stri
     }
     if (author !== userId) {
       res.status(403).json({ error: "Só o autor pode editar a mensagem" });
+      return;
+    }
+    // Em timeout a pessoa também não edita (senão trocaria o texto de mensagens antigas); o modo lento não vale para edição
+    const left = timeoutLeft(db, channel.server_id, userId);
+    if (left > 0) {
+      const block = sendBlock(db, channel, userId)!;
+      res.status(403).json({ error: block.error, retryAfter: left });
       return;
     }
     if (isAudioMessage(db, Number(req.params.messageId))) {

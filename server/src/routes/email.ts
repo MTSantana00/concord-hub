@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import { Router, type RequestHandler } from "express";
 import { COOKIE_NAME, cookieOptions, requireAuth, signToken, type AuthConfig } from "../auth.js";
 import type { Db } from "../db.js";
+import type { Hub } from "../hub.js";
 import { MailService, normalizeEmail, templates } from "../mail.js";
 
 const MIN_PASSWORD = 8;
@@ -18,7 +19,10 @@ export function emailState(db: Db, mail: MailService | null, userId: number) {
 }
 
 /** Confirmar o e-mail da conta e recuperar a senha por código. Sem envio de e-mail configurado, tudo isso fica desligado. */
-export function emailRouter(db: Db, cfg: AuthConfig, mail: MailService) {
+/** Resposta única para qualquer falha na troca de senha por código: não revela se o e-mail tem conta. */
+export const RESET_CODE_ERROR = "Código errado ou vencido. Confira o código ou peça um novo.";
+
+export function emailRouter(db: Db, cfg: AuthConfig, mail: MailService, hub: Hub | null = null) {
   const router = Router();
   const auth = requireAuth(cfg);
 
@@ -85,7 +89,12 @@ export function emailRouter(db: Db, cfg: AuthConfig, mail: MailService) {
       return;
     }
     const user = db.prepare("SELECT id, username FROM users WHERE email = ? COLLATE NOCASE").get(email) as { id: number; username: string } | undefined;
-    if (user) await mail.sendCode("reset", user.id, email, user.username); // erro de envio/intervalo não vaza se a conta existe
+    // O e-mail sai em segundo plano, DEPOIS da resposta: a resposta e o tempo são iguais com ou sem conta
+    if (user) {
+      setImmediate(() => {
+        mail.sendCode("reset", user.id, email, user.username).catch((err) => console.error("Falha ao enviar o código de recuperação:", err instanceof Error ? err.message : err));
+      });
+    }
     res.status(204).end();
   });
 
@@ -103,16 +112,14 @@ export function emailRouter(db: Db, cfg: AuthConfig, mail: MailService) {
     }
     const user = db.prepare("SELECT id, username FROM users WHERE email = ? COLLATE NOCASE").get(email) as { id: number; username: string } | undefined;
     const checked = user ? mail.checkCode("reset", user.id, req.body?.code) : null;
-    if (!user || !checked) {
-      res.status(400).json({ error: "Código errado ou vencido." });
-      return;
-    }
-    if (!checked.ok) {
-      res.status(checked.status).json({ error: checked.error });
+    // sem conta, sem código, código errado, vencido ou tentativas demais: tudo recebe a mesma resposta
+    if (!user || !checked || !checked.ok) {
+      res.status(400).json({ error: RESET_CODE_ERROR });
       return;
     }
     const hash = await bcrypt.hash(password, 10);
     db.prepare("UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change_password = 0 WHERE id = ?").run(hash, user.id);
+    hub?.dropStaleSessions(user.id); // quem estava logado com a senha antiga (inclusive no tempo real) cai
     void mail.notify(email, templates.passwordChanged(user.username));
     // entrar já com a senha nova: quem recuperou a conta não precisa digitar tudo de novo
     const { token_version } = db.prepare("SELECT token_version FROM users WHERE id = ?").get(user.id) as { token_version: number };
