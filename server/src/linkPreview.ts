@@ -219,15 +219,25 @@ interface Row {
 
 const lastPurge = new WeakMap<Db, number>();
 
-/** Prévia com cache de 24 h (inclusive para quem não tem prévia, para não insistir em sites que não respondem). */
-export async function previewFor(db: Db, rawUrl: string, fetcher: (u: string) => Promise<Preview | null> = fetchPreview): Promise<Preview | null> {
+/**
+ * A prévia já guardada há menos de 24 h, sem buscar nada lá fora. `hit: false` = ainda não há (ou venceu).
+ * Quem só lê do cache não gasta o limite de prévias: rolar um histórico cheio de links não esbarra no limite.
+ */
+export function cachedPreview(db: Db, rawUrl: string): { hit: boolean; preview: Preview | null } {
   const cached = db
     .prepare(
       `SELECT ok, title, description, site, (fetched_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${CACHE_HOURS} hours')) AS fresh
        FROM link_previews WHERE url = ?`,
     )
     .get(rawUrl) as Row | undefined;
-  if (cached?.fresh) return cached.ok ? { url: rawUrl, title: cached.title, description: cached.description, site: cached.site } : null;
+  if (!cached?.fresh) return { hit: false, preview: null };
+  return { hit: true, preview: cached.ok ? { url: rawUrl, title: cached.title, description: cached.description, site: cached.site } : null };
+}
+
+/** Prévia com cache de 24 h (inclusive para quem não tem prévia, para não insistir em sites que não respondem). */
+export async function previewFor(db: Db, rawUrl: string, fetcher: (u: string) => Promise<Preview | null> = fetchPreview): Promise<Preview | null> {
+  const cached = cachedPreview(db, rawUrl);
+  if (cached.hit) return cached.preview;
   const preview = await fetcher(rawUrl);
   // de vez em quando (no máximo a cada 10 min) tira do banco o que já passou de 24 h
   if (Date.now() - (lastPurge.get(db) ?? 0) > 10 * 60_000) {

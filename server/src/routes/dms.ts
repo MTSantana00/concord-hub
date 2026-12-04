@@ -69,7 +69,8 @@ export function dmsRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string) {
          ORDER BY (SELECT MAX(m.id) FROM messages m WHERE m.dm_id = d.id) DESC`,
       )
       .all(me, me) as unknown as DmRow[];
-    res.json({ dms: rows.map((d) => ({ id: d.id, user: otherUser(d.user_a === me ? d.user_b : d.user_a) })) });
+    // canSend: ainda dividem um servidor (senão a conversa é só leitura e o app esconde a caixa de texto)
+    res.json({ dms: rows.map((d) => ({ id: d.id, user: otherUser(d.user_a === me ? d.user_b : d.user_a), canSend: dmIsOpen(db, d) })) });
   });
 
   /** Abre (ou acha) a conversa com outra pessoa. */
@@ -93,7 +94,7 @@ export function dmsRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string) {
     const [a, b] = me < target ? [me, target] : [target, me];
     const created = db.prepare("INSERT OR IGNORE INTO dm_conversations (user_a, user_b) VALUES (?, ?)").run(a, b);
     const row = db.prepare("SELECT id FROM dm_conversations WHERE user_a = ? AND user_b = ?").get(a, b) as { id: number };
-    res.status(created.changes > 0 ? 201 : 200).json({ dm: { id: row.id, user: otherUser(target) } });
+    res.status(created.changes > 0 ? 201 : 200).json({ dm: { id: row.id, user: otherUser(target), canSend: true } });
   });
 
   router.get("/:id/messages", (req, res) => {
@@ -107,7 +108,8 @@ export function dmsRouter(db: Db, cfg: AuthConfig, hub: Hub, audioDir: string) {
       res.status(400).json({ error: "Parâmetro before inválido" });
       return;
     }
-    res.json(recentMessages(db, { dmId: dm.id }, null, before));
+    const canSend = dmIsOpen(db, dm);
+    res.json({ ...recentMessages(db, { dmId: dm.id }, null, before), canSend, ...(canSend ? {} : { readOnlyReason: NO_SHARED_SERVER_ERROR }) });
   });
 
   router.post("/:id/messages", (req, res) => {
