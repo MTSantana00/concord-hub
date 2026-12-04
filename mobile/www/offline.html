@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Sem conexão — Concord Hub</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { display: grid; place-items: center; padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); box-sizing: border-box;
+    background: #08090c; color: #eceef4; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; text-align: center; }
+  main { max-width: 320px; display: flex; flex-direction: column; gap: 14px; align-items: center; }
+  h1 { margin: 0; font-size: 1.3rem; }
+  p { margin: 0; color: #9ba2b4; line-height: 1.5; }
+  button { margin-top: 6px; min-height: 48px; padding: 0 28px; border: 0; border-radius: 12px; background: #b3121b; color: #fff; font: 600 1rem system-ui, sans-serif; }
+  svg { color: #9ba2b4; }
+</style>
+</head>
+<body>
+<main>
+  <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 4.2-2.6M10.7 5.1A15 15 0 0 1 22 8.8M5 12.9a10 10 0 0 1 5.2-2.7M16.9 11.3a10 10 0 0 1 2.1 1.6M8.5 16.4a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/></svg>
+  <h1>Sem conexão com o Concord</h1>
+  <p>Confira a internet do celular. Assim que ela voltar, toque em tentar de novo.</p>
+  <button type="button" onclick="location.replace('https://concord-hub.duckdns.org')">Tentar de novo</button>
+</main>
+<script>window.addEventListener("online", () => location.replace("https://concord-hub.duckdns.org"));</script>
+</body>
+</html>

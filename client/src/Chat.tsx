@@ -4,6 +4,7 @@ import { AudioPlayer } from "./AudioPlayer";
 import { AudioRecorder } from "./AudioRecorder";
 import { useAuth } from "./AuthContext";
 import { EMOJIS } from "./emojis";
+import { Icon } from "./Icon";
 import { LinkPreview } from "./LinkPreview";
 import { PollCard, PollForm } from "./Poll";
 import { mentionsUser } from "./Notifications";
@@ -540,8 +541,9 @@ export function Chat({
             onChange={(e) => setQuery(e.target.value)}
           />
         </form>
-        <button type="button" className="small secondary" aria-pressed={panel === "pins"} onClick={() => void openPins()}>
-          📌 Fixadas
+        <button type="button" className="small secondary pins-button" aria-pressed={panel === "pins"} title="Mensagens fixadas" onClick={() => void openPins()}>
+          <Icon name="pin" size={16} />
+          <span className="btn-label">Fixadas</span>
         </button>
       </div>
       {panel && (
@@ -781,14 +783,14 @@ export function Chat({
           <button type="button" className="small secondary" onClick={() => setHelpOpen(false)}>Fechar</button>
         </div>
       )}
-      <form className="composer" onSubmit={onSubmit}>
+      <form className={`composer${text.trim() !== "" || pending ? " has-text" : ""}`} onSubmit={onSubmit}>
         <input ref={fileRef} type="file" hidden aria-label="Escolher arquivo" onChange={(e) => { choose(e.target.files?.[0]); e.target.value = ""; }} />
         <button type="button" className="secondary icon-btn" aria-label="Anexar arquivo" title="Anexar imagem ou arquivo (até 8 MB)" onClick={() => fileRef.current?.click()}>
-          📎
+          <Icon name="attach" />
         </button>
         {!isDm && (
           <button type="button" className="secondary icon-btn" aria-label="Criar enquete" aria-expanded={pollOpen} title="Criar uma enquete" onClick={() => setPollOpen((v) => !v)}>
-            📊
+            <Icon name="poll" />
           </button>
         )}
         <input
@@ -810,15 +812,18 @@ export function Chat({
         />
         <button
           type="button"
-          className="secondary icon-btn"
+          className="secondary icon-btn emoji-button"
           aria-label="Inserir emoji"
           aria-expanded={pickerFor === "composer"}
           onClick={() => setPickerFor(pickerFor === "composer" ? null : "composer")}
         >
-          😊
+          <Icon name="smile" />
         </button>
         <AudioRecorder onSend={sendAudio} />
-        <button type="submit" disabled={sending || (text.trim() === "" && !pending)}>Enviar</button>
+        <button type="submit" className="send-button" aria-label="Enviar" disabled={sending || (text.trim() === "" && !pending)}>
+          <Icon name="send" />
+          <span className="btn-label">Enviar</span>
+        </button>
       </form>
       {pollOpen && !isDm && <PollForm onCreate={createPoll} onCancel={() => setPollOpen(false)} />}
       {!isDm && !!channel.slowmodeSeconds && (

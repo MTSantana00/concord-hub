@@ -2065,7 +2065,7 @@ describe("cargos, convites e moderação", () => {
     ...extra,
   });
   const abrirPainel = async () => {
-    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Servidor" }));
     return screen.findByRole("dialog", { name: "Configurações de Os Parças" });
   };
   const ws = () => FakeWebSocket.instances[0];
@@ -2256,10 +2256,10 @@ describe("cargos, convites e moderação", () => {
   it("ser banido: o servidor some da lista e aparece um aviso", async () => {
     stubApi(base(beto, comum));
     render(<App />);
-    await screen.findByRole("button", { name: "⚙ Servidor" });
+    await screen.findByRole("button", { name: "Servidor" });
     act(() => ws().emit({ type: "member.removed", serverId: 7, userId: 2, reason: "banned" }));
     expect(await screen.findByText(/Você foi banido de "Os Parças"/)).toBeTruthy();
-    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "⚙ Servidor" })).toBeNull());
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Servidor" })).toBeNull());
   });
 });
 
@@ -2502,7 +2502,7 @@ describe("perfil, fotos e visual", () => {
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage() {} } as never);
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => cb(new Blob(["jpeg"], { type: "image/jpeg" })));
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Servidor" }));
     const painel = await screen.findByRole("dialog", { name: "Configurações de Os Parças" });
     await userEvent.click(within(painel).getByRole("tab", { name: "Geral" }));
     const campo = within(painel).getByLabelText("Nome do servidor") as HTMLInputElement;
@@ -2526,7 +2526,7 @@ describe("perfil, fotos e visual", () => {
       }),
     );
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Servidor" }));
     const painel = await screen.findByRole("dialog", { name: "Configurações de Os Parças" });
     expect(within(painel).queryByRole("tab", { name: "Geral" })).toBeNull();
   });
@@ -2949,11 +2949,11 @@ describe("avisos: não lidas, menções, silenciar e sons", () => {
   it("silenciar o servidor inteiro cala o som de qualquer canal dele", async () => {
     const calls = stubApi({ ...baseRotas(), "PUT /api/mutes/server/7": () => ({ status: 204 }) });
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "🔔 Silenciar servidor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Silenciar servidor" }));
     expect(calls.some((c) => c.key === "PUT /api/mutes/server/7")).toBe(true);
     emitir({ type: "message.created", message: msg(10, "oi") });
     expect(tocou).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "🔕 Servidor silenciado" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Servidor silenciado" })).toBeTruthy();
   });
 
   it("o que foi silenciado ou lido em outro aparelho chega por evento", async () => {
@@ -3742,7 +3742,7 @@ describe("servidor flexível: categorias, canais privados, somente leitura e ape
     expect((await within(screen.getByRole("region", { name: "Membros" })).findAllByText("Chefa")).length).toBe(1);
     expect(within(screen.getByRole("list", { name: "Mensagens" })).getByText("Chefa")).toBeTruthy();
 
-    await userEvent.click(screen.getByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(screen.getByRole("button", { name: "Servidor" }));
     const painel = within(await screen.findByRole("dialog", { name: "Configurações de Os Parças" }));
     await userEvent.click(painel.getByRole("tab", { name: "Meu apelido" }));
     await userEvent.type(painel.getByLabelText("Apelido neste servidor"), "Betão");
@@ -3772,7 +3772,7 @@ describe("moderar apelido de outros (cliente)", () => {
       "PUT /api/servers/7/members/2/nickname": () => ({ status: 200, body: { nickname: "Beto Sério" } }),
     });
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Servidor" }));
     const painel = within(await screen.findByRole("dialog", { name: "Configurações de Os Parças" }));
     await userEvent.click(painel.getByRole("tab", { name: "Membros" }));
     expect(await painel.findByText("(apelido: Betinho)")).toBeTruthy();
@@ -4280,7 +4280,7 @@ describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convi
     ...extra,
   });
   const abrirPosse = async () => {
-    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Servidor" }));
     const painel = await screen.findByRole("dialog", { name: "Configurações de Os Parças" });
     await userEvent.click(within(painel).getByRole("tab", { name: "Posse e exclusão" }));
     return within(painel);
@@ -4290,7 +4290,7 @@ describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convi
   it("só o dono vê a aba 'Posse e exclusão'", async () => {
     stubApi(base(beto, comum));
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Servidor" }));
     const painel = await screen.findByRole("dialog", { name: "Configurações de Os Parças" });
     expect(within(painel).queryByRole("tab", { name: "Posse e exclusão" })).toBeNull();
   });
@@ -4315,7 +4315,7 @@ describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convi
     expect((await screen.findByText(/agora é dono/)).textContent).toContain('beto agora é dono de "Os Parças". Você continua no servidor como membro.');
     expect(screen.queryByRole("dialog", { name: "Configurações de Os Parças" })).toBeNull();
     // não é mais dono: a aba some
-    await userEvent.click(screen.getByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(screen.getByRole("button", { name: "Servidor" }));
     expect(within(await screen.findByRole("dialog", { name: "Configurações de Os Parças" })).queryByRole("tab", { name: "Posse e exclusão" })).toBeNull();
   });
 
@@ -4361,7 +4361,7 @@ describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convi
   it("membro de um servidor apagado pelo dono: o servidor some, a janela fecha e aparece o aviso, sem quebrar a tela", async () => {
     stubApi(base(beto, comum, {}, [{ ...parcas, ownerId: 1 }, outro]));
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Servidor" }));
     await screen.findByRole("dialog", { name: "Configurações de Os Parças" });
     act(() => ws().emit({ type: "server.deleted", serverId: 7 }));
     expect(await screen.findByText(/O servidor "Os Parças" foi apagado por quem era dono/)).toBeTruthy();
@@ -4390,10 +4390,10 @@ describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convi
   it("recebeu a posse por outro aparelho: vira dono na tela e vê a aba", async () => {
     stubApi(base(beto, comum));
     render(<App />);
-    await screen.findByRole("button", { name: "⚙ Servidor" });
+    await screen.findByRole("button", { name: "Servidor" });
     act(() => ws().emit({ type: "server.owner_changed", serverId: 7, ownerId: 2, previousOwnerId: 1 }));
     expect(await screen.findByText(/Agora você é dono de "Os Parças"/)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(screen.getByRole("button", { name: "Servidor" }));
     expect(within(await screen.findByRole("dialog", { name: "Configurações de Os Parças" })).getByRole("tab", { name: "Posse e exclusão" })).toBeTruthy();
   });
 
@@ -4457,7 +4457,7 @@ describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convi
       }),
     );
     render(<App />);
-    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Servidor" }));
     const painel = within(await screen.findByRole("dialog", { name: "Configurações de Os Parças" }));
     expect((await painel.findByText(/restam/)).textContent).toContain("por 7 dias");
     expect(painel.getByText(/Pendente/).textContent).toMatch(/vale até \d{2}\/12\/2026/);

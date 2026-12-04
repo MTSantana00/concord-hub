@@ -566,6 +566,18 @@ button, input, select, textarea { font-family: inherit; }
 /* Menu do celular: no PC a barra do topo e o fundo escuro não existem */
 .mobile-bar, .drawer-backdrop { display: none; }
 
+/* Ícones em SVG (iguais em todo sistema) dentro dos botões */
+.icon { display: block; flex: none; }
+.icon-btn, .mic-button, .send-button, .pins-button, .logout-button, .settings-button, .dm-head button, .mute-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.settings-button { justify-content: flex-start; }
+.audio-recorder > .mic-button { height: 100%; padding: 0 10px; }
+.dm-head { gap: 8px; }
+.dm-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Telas cheias com a altura real do aparelho (sem a barra do navegador) e fora do recorte da câmera no app instalado */
+.center { min-height: 100dvh; padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
+.workspace { height: 100dvh; padding-top: env(safe-area-inset-top); }
+
 /* No fim do arquivo de propósito: precisa vir depois das regras base para vencer */
 @media (max-width: 640px) {
   /* a conversa ocupa a tela toda; servidores e canais abrem num menu por cima (botão ☰) */
@@ -642,6 +654,70 @@ button, input, select, textarea { font-family: inherit; }
   .table-row { flex-direction: column; align-items: stretch; }
   .link-box input { min-width: 0; }
   .card { padding: 20px 16px; }
+
+  /* ---- Acabamento de app no celular (iPhone e Android) ---- */
+  .workspace { padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); background: var(--panel); }
+  .mobile-bar { min-height: calc(56px + env(safe-area-inset-top)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .mobile-menu { border-radius: 12px; background: transparent; box-shadow: none; }
+  .mobile-menu:hover:not(:disabled) { background: var(--hover); }
+  .mobile-title strong { font-size: 1.05rem; }
+
+  /* texto só para leitor de tela: o botão vira ícone, mas o nome continua */
+  .btn-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  /* busca e fixadas numa faixa fina */
+  .chat-tools { padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .chat-tools input { padding: 8px 12px; border-radius: 10px; }
+  .pins-button { width: 40px; height: 40px; padding: 0; flex: none; }
+  .side-panel { margin: 6px 10px 0; max-height: 50%; }
+
+  /* compositor numa linha só, como nos apps de conversa: clipe, enquete, campo e microfone (vira seta ao digitar) */
+  .composer { flex-wrap: nowrap; gap: 6px; padding: 8px 8px calc(8px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); }
+  .composer input:not([type="file"]) { flex: 1 1 auto; order: 0; min-width: 0; padding: 11px 14px; border-radius: 22px; background: var(--panel); }
+  .composer .icon-btn, .composer .audio-recorder > button, .composer button[type="submit"] { width: 42px; height: 42px; min-height: 0; flex: none; padding: 0; border-radius: 50%; }
+  .composer .icon-btn, .composer .audio-recorder > .mic-button { background: transparent; box-shadow: none; color: var(--muted); }
+  .composer .emoji-button { display: none; } /* o teclado do celular já tem emoji */
+  .composer button[type="submit"] { background: var(--accent); color: #fff; }
+  .composer:not(.has-text) button[type="submit"] { display: none; }
+  .composer.has-text .audio-recorder > .mic-button { display: none; }
+  .composer:has(.recording), .composer:has(.audio-recorder .error), .composer:has(.audio-recorder > .muted) { flex-wrap: wrap; }
+  .composer .audio-recorder > .muted { flex-basis: 100%; order: 6; font-size: 0.85rem; text-align: left; }
+  .composer .audio-recorder .error { flex-basis: 100%; order: 6; margin: 0; font-size: 0.85rem; }
+  .composer:has(.recording) .audio-recorder .recording { flex-basis: 100%; }
+  .audio-recorder .chat-error { padding: 0; }
+  .typing { padding: 0 12px; min-height: 0; }
+  .typing:empty { display: none; }
+  .reply-bar, .pending-file { margin: 0 8px 6px; }
+
+  /* mensagens: cabeçalho mais limpo e anexos na largura da tela */
+  .message-head strong, .message-head .member-link { font-weight: 650; }
+  .att-file { width: 100%; }
+  .poll { max-width: 100%; }
+
+  /* menu lateral: ícones de sino e engrenagem só no canal aberto ou silenciado, para a lista respirar */
+  .channels li:not(:has(> .channel.active)) > .mute-toggle:not([aria-pressed="true"]) { display: none; }
+  .channels .mute-toggle, .category-head .mute-toggle { width: 36px; height: 36px; padding: 0; background: transparent; box-shadow: none; color: var(--muted); }
+  .workspace.nav-open .side { box-shadow: 12px 0 40px rgba(0, 0, 0, 0.45); }
+  .workspace.nav-open .rail { background: var(--bg); }
+  .settings-button { min-height: 40px; }
+  .logout-button { width: 40px; height: 40px; padding: 0; }
+  .user-bar .small.secondary { min-width: 40px; min-height: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+
+  /* conversa direta: nome e botões de ícone */
+  .dm-head { padding: 6px 10px; justify-content: flex-end; }
+  .dm-head strong { display: none; } /* o nome já está na barra do topo */
+  .dm-head button { width: 40px; height: 40px; padding: 0; }
+
+  /* entrada: sem cartão, conteúdo direto na tela */
+  .center { place-items: start center; padding-top: calc(10vh + env(safe-area-inset-top)); }
+  .center .card { background: transparent; box-shadow: none; padding: 8px 4px; }
+  .center input { padding: 13px 14px; }
+  .center button:not(.link) { min-height: 48px; border-radius: 12px; }
+}
+
+/* celular deitado: respeita o recorte da câmera dos dois lados */
+@media (max-width: 940px) and (max-height: 500px) and (orientation: landscape) {
+  .workspace { padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }
 }
 
 /* spoiler: borrado até clicar */

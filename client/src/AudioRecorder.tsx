@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { AudioPlayer, formatDuration } from "./AudioPlayer";
+import { Icon } from "./Icon";
 
 export const MAX_RECORDING_MS = 5 * 60 * 1000;
 
@@ -167,8 +168,8 @@ export function AudioRecorder({
   return (
     <div className="audio-recorder">
       {state.step === "idle" && (
-        <button type="button" className="secondary" aria-label="Gravar mensagem de áudio" disabled={disabled} onClick={() => void start()}>
-          🎤
+        <button type="button" className="secondary mic-button" aria-label="Gravar mensagem de áudio" disabled={disabled} onClick={() => void start()}>
+          <Icon name="mic" />
         </button>
       )}
       {state.step === "asking" && <span className="muted">Aguardando permissão do microfone...</span>}

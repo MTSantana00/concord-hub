@@ -55,6 +55,11 @@ export function applyAppearance(a: Appearance) {
   root.style.setProperty("--accent", accent);
   root.style.setProperty("--accent-hover", darken(accent));
   root.style.fontSize = `${FONT_PX[a.fontSize]}px`;
+  // barra de status do celular (Android e app instalado) na cor do topo do app
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#f2f3f5" : "#0e1015");
+  // no app de celular, ícones da barra de status escuros no tema claro e claros no escuro
+  const bar = (window as unknown as { Capacitor?: { Plugins?: { StatusBar?: { setStyle?: (o: { style: string }) => Promise<void> } } } }).Capacitor?.Plugins?.StatusBar;
+  bar?.setStyle?.({ style: light ? "LIGHT" : "DARK" }).catch(() => {});
 }
 
 /** O visual escolhido, guardado neste aparelho (localStorage) e aplicado na hora. */

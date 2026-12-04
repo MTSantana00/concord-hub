@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- fundo atrás das barras do sistema: igual ao topo do app no tema claro -->
+    <color name="concord_bars">#F2F3F5</color>
+</resources>

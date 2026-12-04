@@ -3,6 +3,7 @@ import { ApiError, api } from "./api";
 import { updateNotifyPrefs, useNotifyPrefs } from "./notifyPrefs";
 import { LinkedAccounts } from "./oauthClient";
 import { currentSubscription, disablePush, enablePush, pushSupported, serverKey } from "./push";
+import { isNativeApp } from "./native";
 import { playSound, unlockAudio, type CallSound } from "./sounds";
 import { ACCENTS, useAppearance, type FontSize, type Theme } from "./appearance";
 import { useAuth } from "./AuthContext";
@@ -256,6 +257,7 @@ function BackgroundPush() {
 
   if (state === "checking") return null;
   if (state === "unavailable") {
+    if (isNativeApp()) return <p className="muted">Notificações com o app fechado ainda não chegaram ao app de celular; vêm numa próxima versão.</p>;
     return <p className="muted">Notificações com o app fechado não estão disponíveis aqui. No iPhone, instale o app na tela de início; em outros navegadores, o servidor precisa ter o recurso ligado.</p>;
   }
   return (

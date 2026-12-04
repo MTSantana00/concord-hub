@@ -1,0 +1,25 @@
+{
+  "name": "concord-hub-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Concord Hub para iPhone e Android: o site num app nativo (Capacitor), com permissões de microfone e câmera e áudio em segundo plano.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "sync": "cap sync",
+    "icons": "capacitor-assets generate --iconBackgroundColor '#141517' --iconBackgroundColorDark '#141517' --splashBackgroundColor '#141517' --splashBackgroundColorDark '#141517'",
+    "android:debug": "cap sync android && cd android && ./gradlew assembleDebug",
+    "android:release": "cap sync android && cd android && ./gradlew bundleRelease",
+    "ios:open": "cap sync ios && cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/ios": "^9.0.0",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@capacitor/status-bar": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.0.0"
+  }
+}

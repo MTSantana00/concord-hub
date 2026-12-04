@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { useAuth } from "./AuthContext";
+import { isNativeApp } from "./native";
 
 export type ProviderName = "google" | "github";
 export const PROVIDER_LABEL: Record<ProviderName, string> = { google: "Google", github: "GitHub" };
@@ -57,7 +58,8 @@ export function useProviders(): ProviderName[] {
 /** Botões "Entrar com Google/GitHub". Com um convite na barra de endereço, ele vai junto. */
 export function OAuthButtons({ inviteCode }: { inviteCode?: string | null }) {
   const providers = useProviders();
-  if (providers.length === 0) return null;
+  // no app de celular o Google recusa login dentro do app e o GitHub abriria fora dele: só usuário e senha por enquanto
+  if (providers.length === 0 || isNativeApp()) return null;
   const q = inviteCode ? `?invite=${encodeURIComponent(inviteCode)}` : "";
   return (
     <div className="oauth-buttons">

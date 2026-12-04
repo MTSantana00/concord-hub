@@ -1,0 +1,41 @@
+{
+  "appId": "br.com.concordhub.app",
+  "appName": "Concord Hub",
+  "webDir": "www",
+  "backgroundColor": "#08090c",
+  "appendUserAgent": "ConcordHubApp",
+  "server": {
+    "url": "https://concord-hub.duckdns.org",
+    "errorPath": "offline.html",
+    "allowNavigation": ["concord-hub.duckdns.org"]
+  },
+  "ios": {
+    "contentInset": "never",
+    "scheme": "Concord Hub",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1500,
+      "launchAutoHide": true,
+      "launchFadeOutDuration": 250,
+      "backgroundColor": "#141517",
+      "showSpinner": false,
+      "androidScaleType": "CENTER_CROP"
+    },
+    "SystemBars": {
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover"
+    },
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "DARK",
+      "backgroundColor": "#00000000"
+    }
+  }
+}

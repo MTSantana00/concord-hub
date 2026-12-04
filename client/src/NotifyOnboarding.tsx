@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useAuth, type User } from "./AuthContext";
 import { updateNotifyPrefs } from "./notifyPrefs";
 import { enablePush, pushSupported } from "./push";
+import { isNativeApp } from "./native";
 
 const askedKey = (userId: number) => `concord.notify-asked.${userId}`;
 
@@ -40,7 +41,9 @@ export async function enableNotifications(): Promise<EnableResult> {
   if (!canNotify()) {
     return {
       ok: false,
-      message: "Este navegador não mostra notificações. No iPhone: toque em Compartilhar, depois em Adicionar à Tela de Início, abra o Concord pelo ícone e ligue em Minha conta → Avisos.",
+      message: isNativeApp()
+        ? "Os avisos com o app fechado ainda não chegaram ao app de celular; vêm numa próxima versão. Com o app aberto você vê tudo na hora."
+        : "Este navegador não mostra notificações. No iPhone: toque em Compartilhar, depois em Adicionar à Tela de Início, abra o Concord pelo ícone e ligue em Minha conta → Avisos.",
     };
   }
   if (typeof Notification !== "undefined") {

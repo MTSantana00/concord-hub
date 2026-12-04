@@ -1,4 +1,5 @@
 import { AccountNotices } from "./AccountNotices";
+import { Icon } from "./Icon";
 import { playCallSound } from "./sounds";
 import { useHotkeys } from "./hotkeys";
 import { QuickSwitcher } from "./QuickSwitcher";
@@ -501,12 +502,12 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
           title={notify.isMuted("channel", c.id) ? "Reativar avisos" : "Silenciar canal"}
           onClick={() => notify.toggleMute("channel", c.id)}
         >
-          {notify.isMuted("channel", c.id) ? "🔕" : "🔔"}
+          <Icon name={notify.isMuted("channel", c.id) ? "bellOff" : "bell"} size={16} />
         </button>
       )}
       {access.can("manage_channels") && (
         <button type="button" className="small secondary mute-toggle" aria-label={`Configurar canal ${c.name}`} title="Configurar canal" onClick={() => setEditingChannelId(c.id)}>
-          ⚙
+          <Icon name="gear" size={16} />
         </button>
       )}
       {c.type === "voice" && (
@@ -568,12 +569,13 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
         <header className="side-head">{inDms ? "Mensagens diretas" : selected && !showCreate ? selected.name : "Concord Hub"}</header>
         {selected && !showCreate && (
           <button type="button" className="small secondary settings-button" onClick={() => setSettingsOpen(true)}>
-            ⚙ Servidor
+            <Icon name="gear" size={16} /> Servidor
           </button>
         )}
         {selected && !showCreate && (
           <button type="button" className="small secondary settings-button" aria-pressed={notify.isMuted("server", selected.id)} onClick={() => notify.toggleMute("server", selected.id)}>
-            {notify.isMuted("server", selected.id) ? "🔕 Servidor silenciado" : "🔔 Silenciar servidor"}
+            <Icon name={notify.isMuted("server", selected.id) ? "bellOff" : "bell"} size={16} />
+            {notify.isMuted("server", selected.id) ? " Servidor silenciado" : " Silenciar servidor"}
           </button>
         )}
         {selected && !showCreate && access.can("invite") && (
@@ -645,8 +647,8 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
         <footer className="user-bar">
           {user && <Avatar id={user.id} username={user.username} size={26} />}
           <span className="user-name">{user && <UserName id={user.id} username={user.username} />}</span>
-          <button type="button" className="small secondary" aria-label="Minha conta" title="Minha conta" onClick={() => setAccountOpen(true)}>⚙</button>
-          <button type="button" className="small" onClick={() => void logout()}>Sair</button>
+          <button type="button" className="small secondary" aria-label="Minha conta" title="Minha conta" onClick={() => setAccountOpen(true)}><Icon name="gear" size={18} /></button>
+          <button type="button" className="small secondary logout-button" title="Sair da conta" onClick={() => void logout()}><Icon name="logout" size={18} /><span className="btn-label">Sair</span></button>
         </footer>
       </aside>
 
@@ -677,7 +679,8 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
             <header className="dm-head">
               <strong>@{dm.user.username}</strong>
               <button type="button" className="small secondary" aria-pressed={notify.isMuted("dm", dm.id)} onClick={() => notify.toggleMute("dm", dm.id)}>
-                {notify.isMuted("dm", dm.id) ? "🔕 Silenciada" : "🔔 Silenciar"}
+                <Icon name={notify.isMuted("dm", dm.id) ? "bellOff" : "bell"} size={16} />
+                <span className="btn-label">{notify.isMuted("dm", dm.id) ? "Silenciada" : "Silenciar"}</span>
               </button>
               <button
                 type="button"
@@ -686,7 +689,8 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
                 disabled={calls.call !== null}
                 onClick={() => calls.start(dm.id)}
               >
-                📞 Ligar
+                <Icon name="phone" size={16} />
+                <span className="btn-label">Ligar</span>
               </button>
             </header>
             {calls.call?.state === "active" && calls.call.dmId === dm.id && (
