@@ -4,6 +4,7 @@ import type { Role } from "./access";
 import type { Channel, ServerInfo } from "./Workspace";
 import { shiftCategory, shiftChannel, type OrderPayload } from "./order";
 import { useDialog } from "./useDialog";
+import { audioModeOf } from "./VoiceChannel";
 
 /** Opções do modo lento: segundos e o rótulo mostrado. */
 const SLOWMODE_OPTIONS: [number, string][] = [
@@ -43,6 +44,7 @@ export function ChannelSettings({
   const [topic, setTopic] = useState(channel.topic ?? "");
   const [isPrivate, setIsPrivate] = useState(!!channel.private);
   const [roleIds, setRoleIds] = useState<number[]>(channel.roleIds ?? []);
+  const [music, setMusic] = useState(audioModeOf(channel) === "musica");
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const base = `/api/servers/${server.id}/channels/${channel.id}`;
@@ -54,7 +56,7 @@ export function ChannelSettings({
     e.preventDefault();
     setError(null);
     try {
-      await api(base, "PATCH", { name, categoryId, readOnly: voice ? false : readOnly, slowmodeSeconds: voice ? 0 : slowmode, topic: voice ? "" : topic, private: isPrivate, roleIds: isPrivate ? roleIds : [] });
+      await api(base, "PATCH", { name, categoryId, readOnly: voice ? false : readOnly, slowmodeSeconds: voice ? 0 : slowmode, topic: voice ? "" : topic, private: isPrivate, roleIds: isPrivate ? roleIds : [], ...(voice ? { audioMode: music ? "musica" : "voz" } : {}) });
       onClose();
     } catch (err) {
       setError(errorText(err));
@@ -77,7 +79,7 @@ export function ChannelSettings({
     <div className="modal-backdrop" role="presentation">
       <form className="modal" role="dialog" aria-modal="true" aria-label={`Configurar canal ${channel.name}`} onSubmit={save} {...dialog}>
         <header className="modal-head">
-          <h2>{voice ? "🔊" : "#"} {channel.name}</h2>
+          <h2>{voice ? (audioModeOf(channel) === "musica" ? "🎵" : "🔊") : "#"} {channel.name}</h2>
           <button type="button" className="small secondary" onClick={onClose} aria-label="Fechar">Fechar</button>
         </header>
         <div className="row" role="group" aria-label="Posição na lista">
@@ -119,6 +121,12 @@ export function ChannelSettings({
               ))}
               {!SLOWMODE_OPTIONS.some(([seconds]) => seconds === slowmode) && <option value={slowmode}>{slowmode} s</option>}
             </select>
+          </label>
+        )}
+        {voice && (
+          <label className="check">
+            <input type="checkbox" checked={music} onChange={(e) => setMusic(e.target.checked)} />
+            Canal de música (sem filtro de ruído, som em alta qualidade, use fone)
           </label>
         )}
         <label className="check">

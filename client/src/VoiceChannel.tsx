@@ -216,6 +216,31 @@ async function syncNoiseFilter(track: FaixaMic | undefined, on: boolean): Promis
 
 const IDLE: CallState = { status: "idle", muted: false, message: null, needsAudio: false, deafened: false };
 
+/**
+ * Modo de áudio do canal de voz. "musica" (o dono marca no canal) é para instrumento: o filtro de ruído, o portão e o
+ * processamento do navegador abafam notas e cortam o fim delas, e o perfil de voz do Opus (mono, bitrate baixo, DTX)
+ * achata o som. Vale para todos no canal e não mexe nas preferências de voz da pessoa (que continuam nos outros canais).
+ */
+export type AudioMode = "voz" | "musica";
+/** Modo do canal como veio do servidor (ausente ou desconhecido = voz). */
+export const audioModeOf = (c: { audioMode?: string; audio_mode?: string } | undefined | null): AudioMode =>
+  (c?.audioMode ?? c?.audio_mode) === "musica" ? "musica" : "voz";
+export const MUSIC_NOTICE = "Canal de música: filtros desligados. Use fone para não dar eco.";
+
+/** Captura do microfone: no canal de música, som cru e em estéreo (se o microfone não tiver dois canais, o navegador usa mono). */
+export function micCaptureOptions(music: boolean, prefs: { micId: string; noiseSuppression: boolean; echoCancellation: boolean }) {
+  const device = prefs.micId ? { deviceId: prefs.micId } : {};
+  if (!music) return { ...device, noiseSuppression: prefs.noiseSuppression, echoCancellation: prefs.echoCancellation };
+  // channelCount "ideal" e não um número solto: assim o LiveKit só publica em estéreo quando o microfone entrega mesmo 2 canais
+  return { ...device, noiseSuppression: false, autoGainControl: false, echoCancellation: false, voiceIsolation: false, channelCount: { ideal: 2 } };
+}
+/** Publicação do microfone: música em ~128 kbps estéreo, sem DTX (que corta o som "parado", como o fim de uma nota) e com RED. */
+export function micPublishOptions(music: boolean, lk: { AudioPresets?: { music?: { maxBitrate: number }; musicHighQualityStereo?: { maxBitrate: number } } }) {
+  return music
+    ? { audioPreset: lk.AudioPresets?.musicHighQualityStereo ?? { maxBitrate: 128_000 }, dtx: false, red: true }
+    : { audioPreset: lk.AudioPresets?.music ?? { maxBitrate: 48_000 }, dtx: true, red: true }; // o padrão do LiveKit
+}
+
 /** Quem está digitando em algum campo não deve disparar a tecla de falar. */
 function isTyping(target: EventTarget | null) {
   const el = target as HTMLElement | null;
@@ -232,9 +257,16 @@ export interface Remote {
  * Liga o áudio da sala de voz em que a pessoa está: pega a chave no servidor, conecta no LiveKit,
  * pede o microfone (o navegador pergunta; se negar, continua só ouvindo) e toca o áudio dos outros.
  */
-export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | null) {
+export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | null, audioMode: AudioMode = "voz") {
   const targetKind = target?.kind ?? null;
   const targetId = target?.id ?? null;
+  const music = targetKind === "channel" && audioMode === "musica";
+  /** O modo atual do canal (lido na hora de montar o microfone, sem refazer a conexão). */
+  const musicRef = useRef(music);
+  musicRef.current = music;
+  /** Modo com que o microfone atual foi montado (null = ainda não montado nesta sala). */
+  const micMode = useRef<boolean | null>(null);
+  const lkRef = useRef<LK | null>(null);
   const [state, setState] = useState<CallState>(IDLE);
   const [speaking, setSpeaking] = useState<number[]>([]);
   const [mutedUsers, setMutedUsers] = useState<number[]>([]);
@@ -298,14 +330,59 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
   const micWasOffRef = useRef(false);
   const audioBox = useRef<HTMLDivElement>(null);
 
+  /**
+   * O dono marcou ou desmarcou "canal de música" com a chamada aberta: refaz a captura e a publicação do microfone no modo
+   * novo sem sair da sala. Quem estava mudo continua mudo (o microfone novo nasce no modo certo quando ligar).
+   */
+  const remountMicRef = useRef<() => Promise<void>>(async () => {});
+  remountMicRef.current = async () => {
+    const r = room.current;
+    const lk = lkRef.current;
+    if (!r || !lk || micMode.current === null) return;
+    const want = musicRef.current;
+    if (micMode.current === want) return;
+    micMode.current = want;
+    const prefs = getVoicePrefs();
+    // o LiveKit lê estes padrões ao criar e publicar a próxima faixa do microfone (ele mesmo guarda aqui o microfone escolhido)
+    const opts = r.options as unknown as { audioCaptureDefaults?: Record<string, unknown>; publishDefaults?: Record<string, unknown> };
+    const { channelCount: _stereo, ...base } = opts.audioCaptureDefaults ?? {};
+    const deviceId = base.deviceId;
+    opts.audioCaptureDefaults = {
+      ...base,
+      ...(want ? {} : { autoGainControl: true, voiceIsolation: true }), // de volta ao padrão do LiveKit
+      ...micCaptureOptions(want, prefs),
+      ...(deviceId !== undefined ? { deviceId } : {}),
+    };
+    opts.publishDefaults = { ...opts.publishDefaults, ...micPublishOptions(want, lk) };
+    const lp = r.localParticipant;
+    const wasOn = lp.isMicrophoneEnabled;
+    try {
+      const pub = lp.getTrackPublication(lk.Track.Source.Microphone);
+      if (pub?.track) await lp.unpublishTrack(pub.track, true); // para a faixa velha e o filtro que estava nela
+      if (room.current !== r) return;
+      if (wasOn) await lp.setMicrophoneEnabled(true);
+      if (!want && prefs.noiseSuppression) {
+        setNoiseStatus(wasOn ? await syncNoiseFilter(lp.getTrackPublication(lk.Track.Source.Microphone)?.audioTrack as FaixaMic | undefined, true) : { kind: "waiting" });
+      } else setNoiseStatus({ kind: "off" });
+    } catch (err) {
+      if (room.current === r) setState((s) => ({ ...s, muted: true, message: micError(err) }));
+    }
+    // trocou de novo enquanto remontava
+    if (room.current === r && musicRef.current !== want) await remountMicRef.current();
+  };
+
   useEffect(() => {
     if (targetKind === null || targetId === null) return;
     let cancelled = false;
     setState({ ...IDLE, status: "connecting" });
-    const build = ({ Room, RoomEvent, Track }: LK) => {
+    const build = (lk: LK) => {
+    const { Room, RoomEvent, Track } = lk;
     const prefs = getVoicePrefs();
+    const musicNow = musicRef.current;
     const r = new Room({
-      audioCaptureDefaults: { ...(prefs.micId ? { deviceId: prefs.micId } : {}), noiseSuppression: prefs.noiseSuppression, echoCancellation: prefs.echoCancellation },
+      audioCaptureDefaults: micCaptureOptions(musicNow, prefs),
+      // canal de voz: publicação padrão do LiveKit, como sempre foi; canal de música: alta qualidade
+      ...(musicNow ? { publishDefaults: micPublishOptions(true, lk) } : {}),
       videoCaptureDefaults: prefs.camId ? { deviceId: prefs.camId } : undefined,
       audioOutput: prefs.speakerId ? { deviceId: prefs.speakerId } : undefined,
     });
@@ -424,14 +501,16 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
       if (!cancelled) setState((s) => ({ ...s, status: "error", message: "A conexão de voz caiu." }));
     });
     refreshRef.current = refreshMuted;
-    return { r, refreshMuted };
+    return { r, refreshMuted, musicAtStart: musicNow };
     };
 
     (async () => {
       try {
         const lk = await import("livekit-client");
         if (cancelled) return;
-        const { r, refreshMuted } = build(lk);
+        lkRef.current = lk;
+        micMode.current = null;
+        const { r, refreshMuted, musicAtStart } = build(lk);
         const { token, url } = await api<{ token: string; url: string }>("/api/voice/token", "POST", targetKind === "dm" ? { dmId: targetId } : { channelId: targetId });
         await r.connect(url, token);
         if (cancelled) {
@@ -442,13 +521,18 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
         refreshMuted();
         try {
           await r.localParticipant.setMicrophoneEnabled(true);
-          if (getVoicePrefs().noiseSuppression) {
+          // no canal de música nada de filtro (nem DeepFilterNet, nem GTCRN, nem portão)
+          if (getVoicePrefs().noiseSuppression && !musicAtStart) {
             const st = await syncNoiseFilter(r.localParticipant.getTrackPublication(lk.Track.Source.Microphone)?.audioTrack as FaixaMic | undefined, true);
             if (!cancelled) setNoiseStatus(st);
           } else setNoiseStatus({ kind: "off" });
         } catch (err) {
           if (!cancelled) setState((s) => ({ ...s, muted: true, message: micError(err) + " Você continua ouvindo a sala." }));
         }
+        if (cancelled) return;
+        micMode.current = musicAtStart;
+        // o dono trocou o modo do canal enquanto o microfone ligava: remonta já no modo novo
+        if (musicRef.current !== musicAtStart) void remountMicRef.current();
       } catch (err) {
         if (!cancelled) {
           setState({ ...IDLE, status: "error", message: err instanceof Error ? err.message : "Não foi possível entrar na voz." });
@@ -478,8 +562,14 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
       setScreenOn(false);
       setScreenMessage(null);
       setMeasures({});
+      micMode.current = null;
     };
   }, [targetKind, targetId]);
+
+  // Modo do canal mudou com a chamada aberta (aviso em tempo real do servidor): remonta o microfone
+  useEffect(() => {
+    if (state.status === "connected") void remountMicRef.current();
+  }, [music, state.status]);
 
   const toggleMute = useCallback(async () => {
     const r = room.current;
@@ -538,6 +628,7 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
 
   /** Liga/desliga supressão de ruído ou eco no meio da chamada, sem sair da sala e sem calar o microfone. */
   const setAudioProcessing = useCallback(async (patch: { noiseSuppression?: boolean; echoCancellation?: boolean }) => {
+    if (musicRef.current) return; // canal de música: filtros sempre desligados e as preferências de voz ficam como estão
     updateVoicePrefs(patch);
     const p = getVoicePrefs();
     type Faixa = { mediaStreamTrack?: { applyConstraints?: (c: object) => Promise<void> }; restartTrack?: (o: object) => Promise<void> };
@@ -666,11 +757,13 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
   }, [prefs.streamVolumes]);
   // Vigia do filtro de ruído: trocar de microfone (fone, USB), reconectar ou o aparelho reiniciar a faixa pode derrubar o filtro
   // sem avisar, e aí o som cru sai para a sala. A cada 2 s confere e, se o filtro sumiu, liga de novo.
-  const noiseOn = prefs.noiseSuppression;
+  // No canal de música o som cru é o que se quer: o vigia não roda (e não religa o filtro).
+  const noiseOn = prefs.noiseSuppression && !music;
   useEffect(() => {
     if (state.status !== "connected" || !noiseOn) return;
     let failures = 0;
     const timer = setInterval(() => {
+      if (musicRef.current || micMode.current === true) return; // o modo virou música e a remontagem ainda não terminou
       const lp = room.current?.localParticipant as unknown as { getTrackPublication?: (s: string) => { audioTrack?: FaixaMic } | undefined } | undefined;
       const track = lp?.getTrackPublication?.("microphone")?.audioTrack;
       if (!track?.setProcessor) return;
@@ -724,7 +817,7 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
     setState((s) => ({ ...s, needsAudio: false }));
   }, []);
 
-  return { ...state, remotes, setPersonVolume, toggleDeafen, switchDevice, setAudioProcessing, noiseStatus, speaking, mutedUsers, videos, streams, watchStream, cameraOn, cameraMessage, toggleCamera, screenOn, screenMessage, toggleScreen, measures, toggleMute, enableAudio, audioBox };
+  return { ...state, music, remotes, setPersonVolume, toggleDeafen, switchDevice, setAudioProcessing, noiseStatus, speaking, mutedUsers, videos, streams, watchStream, cameraOn, cameraMessage, toggleCamera, screenOn, screenMessage, toggleScreen, measures, toggleMute, enableAudio, audioBox };
 }
 
 /** Lista de quem está na sala (abaixo do nome do canal). */
@@ -920,11 +1013,23 @@ function VoiceSettingsPanel({ call, onClose }: { call: ReturnType<typeof useVoic
         </section>
         <section className="voice-settings-group" aria-label="Som">
           <h3>Som</h3>
+          {call.music && (
+            <p id="voice-music-notice" className="noise-status music">
+              <span aria-hidden="true">🎵 </span>
+              {MUSIC_NOTICE}
+            </p>
+          )}
           <label className="check">
-            <input type="checkbox" checked={prefs.noiseSuppression} onChange={(e) => void call.setAudioProcessing({ noiseSuppression: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={call.music ? false : prefs.noiseSuppression}
+              disabled={call.music}
+              aria-describedby={call.music ? "voice-music-notice" : undefined}
+              onChange={(e) => void call.setAudioProcessing({ noiseSuppression: e.target.checked })}
+            />
             <span>Supressão de ruído do microfone</span>
           </label>
-          {prefs.noiseSuppression && (
+          {prefs.noiseSuppression && !call.music && (
             <p className={`noise-status ${call.noiseStatus.kind}`} aria-live="polite">
               {call.noiseStatus.kind === "on" && (call.noiseStatus.engine === "leve"
                 ? "Filtro forte de ruído: ativo, no modo leve (o completo ainda está baixando ou este aparelho é lento para ele)."
@@ -934,13 +1039,19 @@ function VoiceSettingsPanel({ call, onClose }: { call: ReturnType<typeof useVoic
             </p>
           )}
           <label className="check">
-            <input type="checkbox" checked={prefs.echoCancellation} onChange={(e) => void call.setAudioProcessing({ echoCancellation: e.target.checked })} />
+            <input
+              type="checkbox"
+              checked={call.music ? false : prefs.echoCancellation}
+              disabled={call.music}
+              aria-describedby={call.music ? "voice-music-notice" : undefined}
+              onChange={(e) => void call.setAudioProcessing({ echoCancellation: e.target.checked })}
+            />
             <span>Cancelamento de eco</span>
           </label>
         </section>
         <details className="voice-advanced">
           <summary>Teste, sensibilidade e atalhos</summary>
-          {prefs.noiseSuppression && <GateControls />}
+          {prefs.noiseSuppression && !call.music && <GateControls />}
           <MicTester />
           <label className="check">
             <input type="checkbox" checked={prefs.pushToTalk} onChange={(e) => updateVoicePrefs({ pushToTalk: e.target.checked })} />
@@ -1277,7 +1388,10 @@ export function VoicePanel({
   onJoin,
   onLeave,
   onKick,
+  music = false,
 }: {
+  /** Canal de música: ícone de nota e o aviso de usar fone. */
+  music?: boolean;
   /** Quem modera pode tirar outras pessoas da sala (devolve false para quem não pode ser tirado). */
   onKick?: { run: (userId: number) => void; allowed: (userId: number) => boolean };
   name: string;
@@ -1296,7 +1410,8 @@ export function VoicePanel({
 }) {
   return (
     <div className="voice-panel">
-      <h2>🔊 {name}</h2>
+      <h2>{music ? "🎵" : "🔊"} {name}</h2>
+      {music && <p className="muted voice-music-hint">Canal de música: sem filtro de ruído e com som em alta qualidade. Use fone para não dar eco.</p>}
       <p className="muted">
         {participants.length === 0
           ? "Ninguém na sala ainda."
