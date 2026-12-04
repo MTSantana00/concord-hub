@@ -85,6 +85,8 @@ export type ServerEvent =
   | { type: "profile.updated"; userId: number; profile: { displayName: string | null; about: string; statusKind: string; statusText: string; avatarVersion: number } }
   | { type: "server.updated"; serverId: number; name: string; iconVersion: number }
   | { type: "member.removed"; serverId: number; userId: number; reason: "kicked" | "banned" | "left" }
+  | { type: "server.deleted"; serverId: number }
+  | { type: "server.owner_changed"; serverId: number; ownerId: number; previousOwnerId: number }
   | { type: "error"; error: string };
 type Listener = (event: ServerEvent) => void;
 

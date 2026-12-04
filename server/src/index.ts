@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApp, hubOf, meterOf } from "./app.js";
 import { startBackups } from "./backup.js";
+import { startDataCleanup } from "./dataCleanup.js";
 import { buildProviders } from "./oauth.js";
 import { smtpMailerFromEnv } from "./mail.js";
 import { openDb } from "./db.js";
@@ -80,5 +81,6 @@ const server = app.listen(port, () => {
 });
 attachRealtime(server, hubOf(app), authConfig);
 startBackups(db, backupDir);
+startDataCleanup(db, audioDir, imagesDir); // arquivos sem dono, prévias velhas e log de contas excluídas (LGPD)
 meterOf(app).start();
 if (mediaCfg.primary) mediaPool.start(); // verifica a saúde do LiveKit próprio a cada 30 s

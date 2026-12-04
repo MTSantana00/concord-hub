@@ -17,6 +17,7 @@ export type Db = DatabaseSync;
  *  4 = channels.type ('text' ou 'voice')
  *  5 = cargos (roles, members.role_id), convites de uso único (used_by/used_at/revoked_at), bans, audit_log,
  *      users.is_admin / token_version / must_change_password
+ * 18 = convites com prazo de validade (invites.expires_at; os pendentes que já existiam ganham 7 dias a partir da migração)
  * 17 = e-mail confirmado da conta (users.email / email_verified_at / email_required) e códigos de verificação (email_codes)
  * 16 = tópico do canal (channels.topic)
  * 15 = timeout de membro (members.timeout_until, em ms desde 1970)
@@ -31,7 +32,7 @@ export type Db = DatabaseSync;
  *  6 = perfil (users.display_name/about/status_kind/status_text/avatar_version/avatar_mime) e ícone do servidor
  * Ao mudar o formato: suba o número e acrescente o passo de migração em `openDb`.
  */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users (
@@ -76,7 +77,9 @@ const SCHEMA = `
     -- uso único: quem usou e quando; revoked_at = o convite foi cancelado
     used_by    INTEGER REFERENCES users(id) ON DELETE SET NULL,
     used_at    TEXT,
-    revoked_at TEXT
+    revoked_at TEXT,
+    -- depois disso o convite não vale mais (ISO 8601, UTC)
+    expires_at TEXT
   );
 
   -- Cargos do servidor. permissions = nomes separados por vírgula; is_default = cargo de quem entra.
@@ -361,6 +364,11 @@ export function openDb(path = ":memory:", opts: OpenOptions = {}): Db {
     addColumn("invites", "used_by", "INTEGER REFERENCES users(id) ON DELETE SET NULL");
     addColumn("invites", "used_at", "TEXT");
     addColumn("invites", "revoked_at", "TEXT");
+    // v17 -> v18: prazo dos convites. Os pendentes que já existiam valem 7 dias a partir de agora (ninguém perde o link na hora)
+    if (!(db.prepare("PRAGMA table_info(invites)").all() as { name: string }[]).some((c) => c.name === "expires_at")) {
+      db.exec("ALTER TABLE invites ADD COLUMN expires_at TEXT");
+      db.exec("UPDATE invites SET expires_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+7 days') WHERE used_by IS NULL AND revoked_at IS NULL");
+    }
     // Servidores que já existiam ganham os cargos iniciais, e os membros (menos o dono) viram "Membro"
     const semCargos = db
       .prepare("SELECT id FROM servers WHERE id NOT IN (SELECT server_id FROM roles)")

@@ -93,6 +93,11 @@ export function useVoice(serverId: number | null, currentUserId: number | undefi
           }
           if (event.serverId !== serverId) return;
           setRooms((prev) => ({ ...prev, [event.channelId]: (prev[event.channelId] ?? []).filter((p) => p.userId !== event.userId) }));
+        } else if (event.type === "server.deleted") {
+          // o servidor apagado leva junto a sala em que eu estava; o aviso voice.left não chega porque os canais já sumiram
+          setMine((m) => (m?.serverId === event.serverId ? null : m));
+          setElsewhere((e) => (e?.serverId === event.serverId ? null : e));
+          if (event.serverId === serverId) setRooms({});
         } else if (event.type === "voice.moved") {
           // outro aparelho assumiu a minha vaga: aqui a ligação acaba, mas dá para voltar
           if (mineRef.current?.channelId === event.channelId) {

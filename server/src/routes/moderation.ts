@@ -27,6 +27,7 @@ const ACTION_TEXT: Record<AuditAction, string> = {
   "message.deleted_by_mod": "apagou uma mensagem de",
   "member.timeout": "deixou em timeout",
   "member.timeout_cleared": "tirou do timeout",
+  "server.transferred": "passou a posse do servidor para",
 };
 
 /**
@@ -212,23 +213,25 @@ export function moderationRouter(db: Db, cfg: AuthConfig, hub: Hub) {
     }
     const rows = db
       .prepare(
-        `SELECT l.id, l.action, l.detail, l.created_at, a.username AS actor, t.username AS target FROM audit_log l
+        `SELECT l.id, l.action, l.detail, l.created_at, l.target_id, a.username AS actor, t.username AS target FROM audit_log l
          LEFT JOIN users a ON a.id = l.actor_id LEFT JOIN users t ON t.id = l.target_id
          WHERE l.server_id = ? ORDER BY l.id DESC LIMIT 100`,
       )
-      .all(serverId) as { id: number; action: AuditAction; detail: string; created_at: string; actor: string | null; target: string | null }[];
+      .all(serverId) as { id: number; action: AuditAction; detail: string; created_at: string; target_id: number | null; actor: string | null; target: string | null }[];
+    // alvo com id mas sem conta: a conta foi excluída (o log guarda só "conta removida", nada da pessoa)
+    const targetOf = (r: (typeof rows)[number]) => r.target ?? (r.target_id !== null ? "(conta removida)" : null);
     res.json({
       entries: rows.map((r) => ({
         id: r.id,
         action: r.action,
         actor: r.actor,
-        target: r.target,
+        target: targetOf(r),
         detail: r.detail,
         createdAt: r.created_at,
         text: [
           r.actor ?? "(conta removida)",
-          r.action === "invite.revoked" && r.target ? "revogou o convite de" : (ACTION_TEXT[r.action] ?? r.action),
-          r.target,
+          r.action === "invite.revoked" && targetOf(r) ? "revogou o convite de" : (ACTION_TEXT[r.action] ?? r.action),
+          targetOf(r),
           r.detail && `(${r.detail})`,
         ]
           .filter(Boolean)

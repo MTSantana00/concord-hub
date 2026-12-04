@@ -84,8 +84,21 @@ export const templates = {
   }),
   accountDeleted: (username: string): Omit<MailMessage, "to"> => ({
     subject: "Sua conta do Concord Hub foi excluída",
-    text: `A conta "${username}" foi excluída do Concord Hub, junto com as suas mensagens, conversas e arquivos. Cópias de segurança antigas são descartadas em até 14 dias. Se não foi você, fale com quem administra o servidor.`,
-    html: layout("Conta excluída", p(`A conta <strong>${esc(username)}</strong> foi excluída do Concord Hub, junto com as suas mensagens, conversas e arquivos.`) + p("Cópias de segurança antigas são descartadas em até 14 dias.")),
+    text: `A conta "${username}" foi excluída do Concord Hub, junto com as suas mensagens, conversas diretas, foto, arquivos e áudios. Cópias de segurança antigas (do banco e dos arquivos) são descartadas em até 14 dias. Se não foi você, fale com quem administra o servidor.`,
+    html: layout(
+      "Conta excluída",
+      p(`A conta <strong>${esc(username)}</strong> foi excluída do Concord Hub, junto com as suas mensagens, conversas diretas, foto, arquivos e áudios.`) +
+        p("Cópias de segurança antigas (do banco e dos arquivos) são descartadas em até 14 dias."),
+    ),
+  }),
+  backupDownloaded: (username: string, when: string): Omit<MailMessage, "to"> => ({
+    subject: "Uma cópia do banco do Concord Hub foi baixada",
+    text: `A conta "${username}" baixou uma cópia completa do banco do Concord Hub (mensagens, conversas diretas e e-mails) em ${when}.\n\nSe não foi você, troque a senha e use "Sair de todos os aparelhos" em Minha conta.`,
+    html: layout(
+      "Cópia do banco baixada",
+      p(`A conta <strong>${esc(username)}</strong> baixou uma cópia completa do banco do Concord Hub (mensagens, conversas diretas e e-mails) em ${esc(when)}.`) +
+        p('Se não foi você, troque a senha e use <strong>Sair de todos os aparelhos</strong> em Minha conta.'),
+    ),
   }),
   passwordChanged: (username: string): Omit<MailMessage, "to"> => ({
     subject: "Sua senha do Concord Hub foi alterada",

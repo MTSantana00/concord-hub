@@ -3,6 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import type { Db } from "./db.js";
+import type { LimitSpec } from "./rateLimit.js";
 
 export interface Preview {
   url: string;
@@ -16,39 +17,59 @@ const TIMEOUT_MS = 4000;
 const MAX_REDIRECTS = 3;
 const CACHE_HOURS = 24;
 
-/** Endereço que qualquer um na internet pode alcançar: nada de rede interna, loopback, link-local ou reservado. */
+/** Os 8 grupos de 16 bits de um IPv6 (aceita "::" e IPv4 no fim, como ::ffff:1.2.3.4); null se não for IPv6. */
+function ipv6Groups(address: string): number[] | null {
+  if (net.isIP(address) !== 6) return null;
+  let text = address.toLowerCase().split("%")[0];
+  const v4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number);
+    text = text.slice(0, v4.index) + `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = text.includes("::") ? text.split("::") : [text, null];
+  const part = (s: string) => (s === "" ? [] : s.split(":").map((h) => parseInt(h, 16)));
+  const left = part(head);
+  const right = tail === null ? [] : part(tail);
+  const zeros = tail === null ? 0 : 8 - left.length - right.length;
+  const groups = [...left, ...Array(zeros).fill(0), ...right];
+  return groups.length === 8 && groups.every((g) => Number.isInteger(g) && g >= 0 && g <= 0xffff) ? groups : null;
+}
+
+/** Endereço que qualquer um na internet pode alcançar: nada de rede interna, loopback, link-local, documentação ou reservado. */
 export function isPublicAddress(address: string): boolean {
   const kind = net.isIP(address);
   if (kind === 4) {
-    const [a, b] = address.split(".").map(Number);
+    const [a, b, c] = address.split(".").map(Number);
     if (a === 0 || a === 10 || a === 127) return false;
     if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT
     if (a === 169 && b === 254) return false; // link-local (inclui metadados de nuvem)
     if (a === 172 && b >= 16 && b <= 31) return false;
     if (a === 192 && b === 168) return false;
-    if (a === 192 && b === 0) return false;
-    if (a === 198 && (b === 18 || b === 19)) return false;
+    if (a === 192 && b === 0) return false; // 192.0.0.0/24 e 192.0.2.0/24 (documentação)
+    if (a === 192 && b === 88 && c === 99) return false; // relé 6to4
+    if (a === 198 && (b === 18 || b === 19)) return false; // testes de rede
+    if (a === 198 && b === 51 && c === 100) return false; // documentação (TEST-NET-2)
+    if (a === 203 && b === 0 && c === 113) return false; // documentação (TEST-NET-3)
     if (a >= 224) return false; // multicast e reservados
     return true;
   }
-  if (kind === 6) {
-    const lower = address.toLowerCase();
-    const mapped = lower.match(/^(?:0{0,4}:){0,5}(?:ffff:)(\d+\.\d+\.\d+\.\d+)$/) ?? lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPublicAddress(mapped[1]);
-    const hexMapped = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-    if (hexMapped) {
-      const hi = parseInt(hexMapped[1], 16);
-      const lo = parseInt(hexMapped[2], 16);
-      return isPublicAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-    }
-    if (lower === "::" || lower === "::1") return false;
-    const first = parseInt(lower.split(":")[0] || "0", 16);
-    if ((first & 0xfe00) === 0xfc00) return false; // fc00::/7 (privado)
-    if ((first & 0xffc0) === 0xfe80) return false; // fe80::/10 (link-local)
-    if ((first & 0xff00) === 0xff00) return false; // multicast
-    return true;
-  }
-  return false;
+  const g = ipv6Groups(address);
+  if (!g) return false;
+  const embeddedV4 = () => `${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}`;
+  if (g.every((x) => x === 0)) return false; // ::
+  if (g.slice(0, 7).every((x) => x === 0) && g[7] === 1) return false; // ::1
+  // ::ffff:a.b.c.d (IPv4 mapeado) e ::a.b.c.d (IPv4 compatível, obsoleto): vale a regra do IPv4 de dentro
+  if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0)) return isPublicAddress(embeddedV4());
+  if (g[0] === 0x64 && g[1] === 0xff9b) return false; // NAT64 (64:ff9b::/96 e 64:ff9b:1::/48): poderia chegar à rede interna
+  if (g[0] === 0x2002) return false; // 6to4 (2002::/16): leva um IPv4 qualquer dentro
+  if (g[0] === 0x2001 && g[1] === 0) return false; // Teredo (2001::/32)
+  if (g[0] === 0x2001 && g[1] === 0xdb8) return false; // documentação (2001:db8::/32)
+  if (g[0] === 0x100 && g[1] === 0 && g[2] === 0 && g[3] === 0) return false; // descarte (100::/64)
+  if ((g[0] & 0xfe00) === 0xfc00) return false; // fc00::/7 (privado)
+  if ((g[0] & 0xffc0) === 0xfe80) return false; // fe80::/10 (link-local)
+  if ((g[0] & 0xffc0) === 0xfec0) return false; // fec0::/10 (site-local, obsoleto)
+  if ((g[0] & 0xff00) === 0xff00) return false; // multicast
+  return true;
 }
 
 /** Só http/https nas portas comuns, sem usuário e senha, e com nome de site de verdade. */
@@ -175,6 +196,19 @@ export async function fetchPreview(rawUrl: string): Promise<Preview | null> {
   return null;
 }
 
+/** Prévias guardadas há mais de 24 h saem do banco (o link pode ter vindo de uma conversa privada). */
+export function purgeOldPreviews(db: Db) {
+  db.prepare(`DELETE FROM link_previews WHERE fetched_at <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${CACHE_HOURS} hours')`).run();
+}
+
+/** Limite por pessoa: cada prévia nova faz o servidor buscar uma página de fora. */
+export const LINK_PREVIEW_LIMIT: LimitSpec = {
+  max: 30,
+  windowMs: 60_000,
+  by: "user",
+  message: (n) => `Muitas prévias de link em pouco tempo. Tente de novo em ${n} ${n === 1 ? "segundo" : "segundos"}.`,
+};
+
 interface Row {
   ok: number;
   title: string;
@@ -182,6 +216,8 @@ interface Row {
   site: string;
   fresh: number;
 }
+
+const lastPurge = new WeakMap<Db, number>();
 
 /** Prévia com cache de 24 h (inclusive para quem não tem prévia, para não insistir em sites que não respondem). */
 export async function previewFor(db: Db, rawUrl: string, fetcher: (u: string) => Promise<Preview | null> = fetchPreview): Promise<Preview | null> {
@@ -193,6 +229,11 @@ export async function previewFor(db: Db, rawUrl: string, fetcher: (u: string) =>
     .get(rawUrl) as Row | undefined;
   if (cached?.fresh) return cached.ok ? { url: rawUrl, title: cached.title, description: cached.description, site: cached.site } : null;
   const preview = await fetcher(rawUrl);
+  // de vez em quando (no máximo a cada 10 min) tira do banco o que já passou de 24 h
+  if (Date.now() - (lastPurge.get(db) ?? 0) > 10 * 60_000) {
+    lastPurge.set(db, Date.now());
+    purgeOldPreviews(db);
+  }
   db.prepare(
     `INSERT INTO link_previews (url, ok, title, description, site) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(url) DO UPDATE SET ok = excluded.ok, title = excluded.title, description = excluded.description,

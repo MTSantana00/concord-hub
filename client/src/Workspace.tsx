@@ -2,13 +2,13 @@ import { AccountNotices } from "./AccountNotices";
 import { playCallSound } from "./sounds";
 import { useHotkeys } from "./hotkeys";
 import { QuickSwitcher } from "./QuickSwitcher";
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { api } from "./api";
 import { useAuth } from "./AuthContext";
 import { Chat } from "./Chat";
 import { DmList, useDms } from "./DmPanel";
 import { MemberList } from "./MemberList";
-import { ServerSettings } from "./ServerSettings";
+import { INVITE_DAYS, ServerSettings, type Tab as SettingsTab } from "./ServerSettings";
 import { Avatar, ServerScope, UserName, useProfiles } from "./profiles";
 import { CategoryEditor, ChannelSettings, NewCategoryForm } from "./ChannelManager";
 import { moveCategory, moveChannel, type OrderPayload } from "./order";
@@ -158,6 +158,8 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [view, setView] = useState<"servers" | "dms">("servers");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** Aba em que as configurações do servidor abrem (ex.: "Posse e exclusão", vindo de Minha conta). */
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | undefined>(undefined);
   const [accountOpen, setAccountOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [adminAlerts, setAdminAlerts] = useState<AdminAlert[]>([]);
@@ -245,6 +247,42 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
     [subscribe, user?.id, reload],
   );
 
+  // O servidor foi apagado pelo dono (ou passou de dono): some da lista, ou muda quem é o dono, sem quebrar a tela
+  const shownServerId = useRef<number | null>(null);
+  useEffect(
+    () =>
+      subscribe((event) => {
+        if (event.type === "server.deleted") {
+          setServers((prev) => {
+            const gone = prev.find((s) => s.id === event.serverId);
+            if (gone) {
+              setNotice(
+                gone.ownerId === user?.id
+                  ? `Servidor "${gone.name}" apagado.`
+                  : `O servidor "${gone.name}" foi apagado por quem era dono. As mensagens e os arquivos dele não existem mais.`,
+              );
+            }
+            return prev.filter((s) => s.id !== event.serverId);
+          });
+          setSelectedId((cur) => (cur === event.serverId ? null : cur));
+          if (shownServerId.current === event.serverId) {
+            setSettingsOpen(false);
+            setEditingChannelId(null);
+            setEditingCategory(null);
+          }
+        } else if (event.type === "server.owner_changed") {
+          setServers((prev) =>
+            prev.map((s) => {
+              if (s.id !== event.serverId) return s;
+              if (event.ownerId === user?.id && event.previousOwnerId !== user?.id) setNotice(`Agora você é dono de "${s.name}".`);
+              return { ...s, ownerId: event.ownerId };
+            }),
+          );
+        }
+      }),
+    [subscribe, user?.id],
+  );
+
   // Fui tirado de um servidor (expulso, banido ou saí por outro aparelho): ele some da lista
   useEffect(
     () =>
@@ -308,6 +346,17 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
   // Se o canal escolhido não é deste servidor (ou ainda não há escolha), cai no primeiro
   const channel = selected?.channels.find((c) => c.id === channelId) ?? selected?.channels[0] ?? null;
   const isOwner = !!selected && selected.ownerId === user?.id;
+  shownServerId.current = selected?.id ?? null;
+  const ownedServers = servers.filter((s) => s.ownerId === user?.id).map((s) => ({ id: s.id, name: s.name }));
+  /** Minha conta → "Transferir ou apagar…": abre o servidor e as configurações na aba certa. */
+  function openOwnership(serverId: number) {
+    setAccountOpen(false);
+    setView("servers");
+    setCreating(false);
+    setSelectedId(serverId);
+    setSettingsTab("ownership");
+    setSettingsOpen(true);
+  }
   const access = useServerAccess(selected?.id ?? null, isOwner);
   const showCreate = !inDms && (creating || (loaded && !loadError && servers.length === 0));
   const voice = useVoice(selected?.id ?? null, user?.id);
@@ -538,6 +587,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
                 <button type="button" className="small" onClick={() => void navigator.clipboard?.writeText(inviteLink)}>
                   Copiar
                 </button>
+                <span className="muted">Vale para 1 pessoa, por {INVITE_DAYS} dias.</span>
               </>
             )}
             {inviteError && <p role="alert" className="error">{inviteError}</p>}
@@ -694,15 +744,30 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
           server={selected}
           isOwner={isOwner}
           access={access}
-          onClose={() => setSettingsOpen(false)}
+          startTab={settingsTab}
+          onClose={() => { setSettingsOpen(false); setSettingsTab(undefined); }}
           onLeft={(id) => {
             setServers((prev) => prev.filter((s) => s.id !== id));
             setSelectedId(null);
             setSettingsOpen(false);
+            setSettingsTab(undefined);
+          }}
+          onTransferred={(id, newOwner) => {
+            setServers((prev) => prev.map((s) => (s.id === id ? { ...s, ownerId: newOwner.id } : s)));
+            setSettingsOpen(false);
+            setSettingsTab(undefined);
+            setNotice(`Pronto: ${newOwner.username} agora é dono de "${selected.name}". Você continua no servidor como membro.`);
+          }}
+          onDeleted={(id) => {
+            setServers((prev) => prev.filter((s) => s.id !== id));
+            setSelectedId(null);
+            setSettingsOpen(false);
+            setSettingsTab(undefined);
+            setNotice(`Servidor "${selected.name}" apagado.`);
           }}
         />
       )}
-      {accountOpen && <AccountSettings onClose={() => setAccountOpen(false)} />}
+      {accountOpen && <AccountSettings onClose={() => setAccountOpen(false)} ownedServers={ownedServers} onOpenServer={openOwnership} />}
       {editingChannelId !== null && selected && selected.channels.some((c) => c.id === editingChannelId) && (
         <ChannelSettings
           server={selected}

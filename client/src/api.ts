@@ -2,6 +2,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    /** O corpo JSON da resposta de erro (ex.: `ownedServers` ao excluir a conta). */
+    public data: Record<string, unknown> = {},
   ) {
     super(message);
   }
@@ -51,6 +53,6 @@ export async function api<T>(path: string, method = "GET", body?: unknown): Prom
   });
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError((data as { error?: string }).error ?? "Algo deu errado", res.status);
+  if (!res.ok) throw new ApiError((data as { error?: string }).error ?? "Algo deu errado", res.status, data as Record<string, unknown>);
   return data as T;
 }

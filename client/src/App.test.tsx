@@ -111,7 +111,7 @@ afterEach(() => {
   reloadHotkeys();
 });
 
-type Handler = (body: unknown) => { status: number; body?: unknown };
+type Handler = (body: unknown) => { status: number; body?: unknown; headers?: Record<string, string> };
 
 /** fetch falso que responde por "METODO /rota". Rota não prevista falha o teste. */
 function stubApi(routes: Record<string, Handler>) {
@@ -150,7 +150,13 @@ function stubApi(routes: Record<string, Handler>) {
     const handler = routes[key] ?? padrao;
     if (!handler) throw new Error(`rota não prevista no teste: ${key}`);
     const r = handler(body);
-    return { ok: r.status >= 200 && r.status < 300, status: r.status, json: () => Promise.resolve(r.body ?? {}) };
+    return {
+      ok: r.status >= 200 && r.status < 300,
+      status: r.status,
+      headers: new Headers(r.headers ?? {}),
+      json: () => Promise.resolve(r.body ?? {}),
+      blob: () => Promise.resolve(new Blob([typeof r.body === "string" ? r.body : JSON.stringify(r.body ?? {})])),
+    };
   });
   vi.stubGlobal("fetch", fetchMock);
   return calls;
@@ -3470,23 +3476,50 @@ describe("administração: backups e limites", () => {
     ...extra,
   });
 
-  it("a administradora vê o último backup automático e o link para baixar um novo", async () => {
+  it("a administradora vê o último backup automático e baixa um novo confirmando a senha", async () => {
+    let senhaCerta = false;
     const calls = stubApi(
       rotas(true, {
         "GET /api/admin/backups": () => ({
           status: 200,
           body: { backups: [{ name: "concord-20261030-120000.db", size: 90000, createdAt: "2026-10-30T12:00:00.000Z" }, { name: "concord-20261029-120000.db", size: 80000, createdAt: "2026-10-29T12:00:00.000Z" }] },
         }),
+        "POST /api/admin/backup": (body) => {
+          senhaCerta = (body as { password: string }).password === "senha-bem-longa";
+          return senhaCerta
+            ? { status: 200, body: "SQLite format 3", headers: { "Content-Disposition": 'attachment; filename="concord-20261203-120000.db"' } }
+            : { status: 403, body: { error: "A senha está errada." } };
+        },
       }),
     );
+    const createObjectURL = vi.fn(() => "blob:backup");
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }));
+    const clicked: string[] = [];
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicked.push(this.download);
+    });
     render(<App />);
     await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
     const secao = within(await screen.findByRole("region", { name: "Administração" }));
     expect((await secao.findByText(/Último backup automático/)).textContent).toContain("2 guardados");
-    const link = secao.getByRole("link", { name: "Baixar um backup agora" }) as HTMLAnchorElement;
-    expect(link.getAttribute("href")).toBe("/api/admin/backup");
-    expect(link.hasAttribute("download")).toBe(true);
-    expect(calls.some((c) => c.key === "GET /api/admin/backups")).toBe(true);
+    expect(secao.queryByRole("link", { name: "Baixar um backup agora" })).toBeNull(); // o link direto (GET) não existe mais
+    const baixar = secao.getByRole("button", { name: "Baixar um backup agora" }) as HTMLButtonElement;
+    expect(baixar.disabled).toBe(true); // sem senha, nem tenta
+
+    await userEvent.type(secao.getByLabelText("Sua senha"), "errada-errada");
+    await userEvent.click(baixar);
+    expect((await secao.findByRole("alert")).textContent).toBe("A senha está errada.");
+    expect(clicked).toEqual([]);
+
+    await userEvent.clear(secao.getByLabelText("Sua senha"));
+    await userEvent.type(secao.getByLabelText("Sua senha"), "senha-bem-longa");
+    await userEvent.click(baixar);
+    expect(await secao.findByText(/Backup baixado/)).toBeTruthy();
+    expect(clicked).toEqual(["concord-20261203-120000.db"]);
+    expect(createObjectURL).toHaveBeenCalled();
+    expect((secao.getByLabelText("Sua senha") as HTMLInputElement).value).toBe(""); // a senha não fica no campo
+    expect(calls.filter((c) => c.key === "POST /api/admin/backup").map((c) => c.body)).toEqual([{ password: "errada-errada" }, { password: "senha-bem-longa" }]);
+    clickSpy.mockRestore();
   });
 
   it("sem backup ainda, explica; quem não é administradora nem vê a seção", async () => {
@@ -4224,5 +4257,221 @@ describe("mencionar com @ (cliente)", () => {
     await userEvent.clear(campo);
     await userEvent.type(campo, "oi @zzz");
     expect(screen.queryByRole("listbox", { name: "Mencionar alguém" })).toBeNull();
+  });
+});
+
+describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convites com prazo (cliente)", () => {
+  const TODAS = ["invite", "manage_invites", "manage_messages", "kick_ban", "manage_channels", "view_log"];
+  const parcas = { id: 7, name: "Os Parças", ownerId: 1, channels: [{ id: 3, name: "geral", type: "text" }, { id: 4, name: "sala-1", type: "voice" }] };
+  const outro = { id: 8, name: "Trampo", ownerId: 2, channels: [{ id: 9, name: "avisos", type: "text" }] };
+  const beto = { id: 2, username: "beto" };
+  const dono = { isOwner: true, roleId: null, permissions: TODAS };
+  const comum = { isOwner: false, roleId: 10, permissions: [] as string[] };
+  const membros = [
+    { id: 1, username: "ana", online: true, isOwner: true, roleId: null, roleName: null },
+    { id: 2, username: "beto", online: true, isOwner: false, roleId: 10, roleName: "Membro", nickname: "Betão" },
+  ];
+  const base = (user: object = ana, me: object = dono, extra: Record<string, Handler> = {}, servers: object[] = [parcas]) => ({
+    "GET /api/auth/me": () => ({ status: 200, body: { user } }),
+    "GET /api/servers": () => ({ status: 200, body: { servers } }),
+    "GET /api/servers/7/roles": () => ({ status: 200, body: { roles: [], permissions: TODAS, me } }),
+    "GET /api/servers/7/members": () => ({ status: 200, body: { members: membros } }),
+    "GET /api/servers/7/invites": () => ({ status: 200, body: { invites: [], limit: 10, used: 0, remaining: 10, canSeeAll: true } }),
+    ...extra,
+  });
+  const abrirPosse = async () => {
+    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    const painel = await screen.findByRole("dialog", { name: "Configurações de Os Parças" });
+    await userEvent.click(within(painel).getByRole("tab", { name: "Posse e exclusão" }));
+    return within(painel);
+  };
+  const ws = () => FakeWebSocket.instances[0];
+
+  it("só o dono vê a aba 'Posse e exclusão'", async () => {
+    stubApi(base(beto, comum));
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    const painel = await screen.findByRole("dialog", { name: "Configurações de Os Parças" });
+    expect(within(painel).queryByRole("tab", { name: "Posse e exclusão" })).toBeNull();
+  });
+
+  it("transferir posse: escolhe o membro, só libera com o nome do servidor e avisa que a pessoa continua como membro", async () => {
+    const calls = stubApi(base(ana, dono, { "POST /api/servers/7/transfer": () => ({ status: 200, body: { server: { ...parcas, ownerId: 2 } } }) }));
+    render(<App />);
+    const painel = await abrirPosse();
+    const form = within(painel.getByRole("form", { name: "Transferir posse" }));
+    const botao = form.getByRole("button", { name: "Transferir posse" }) as HTMLButtonElement;
+    const opcoes = await form.findAllByRole("option");
+    expect(opcoes.map((o) => o.textContent)).toEqual(["Escolha um membro…", "Betão (beto)"]); // o próprio dono não aparece
+
+    await userEvent.selectOptions(form.getByLabelText("Novo dono"), "2");
+    expect(botao.disabled).toBe(true);
+    await userEvent.type(form.getByLabelText(/para confirmar/), "Os Parç");
+    expect(botao.disabled).toBe(true);
+    await userEvent.type(form.getByLabelText(/para confirmar/), "as");
+    await userEvent.click(botao);
+
+    await vi.waitFor(() => expect(calls.find((c) => c.key === "POST /api/servers/7/transfer")?.body).toEqual({ userId: 2, confirm: "Os Parças" }));
+    expect((await screen.findByText(/agora é dono/)).textContent).toContain('beto agora é dono de "Os Parças". Você continua no servidor como membro.');
+    expect(screen.queryByRole("dialog", { name: "Configurações de Os Parças" })).toBeNull();
+    // não é mais dono: a aba some
+    await userEvent.click(screen.getByRole("button", { name: "⚙ Servidor" }));
+    expect(within(await screen.findByRole("dialog", { name: "Configurações de Os Parças" })).queryByRole("tab", { name: "Posse e exclusão" })).toBeNull();
+  });
+
+  it("transferir posse sem outro membro: explica em vez de mostrar o formulário", async () => {
+    stubApi(base(ana, dono, { "GET /api/servers/7/members": () => ({ status: 200, body: { members: [membros[0]] } }) }));
+    render(<App />);
+    const painel = await abrirPosse();
+    expect(await painel.findByText(/Ainda não há outro membro/)).toBeTruthy();
+    expect(painel.queryByRole("form", { name: "Transferir posse" })).toBeNull();
+  });
+
+  it("apagar servidor: zona de perigo, só libera com o nome exato; o servidor some e a tela segue para o próximo", async () => {
+    const calls = stubApi(base(ana, dono, { "DELETE /api/servers/7": () => ({ status: 204 }) }, [parcas, outro]));
+    render(<App />);
+    const painel = await abrirPosse();
+    const form = within(painel.getByRole("form", { name: "Apagar servidor" }));
+    expect(painel.getByText(/mensagens, arquivos e áudios enviados/)).toBeTruthy();
+    const botao = form.getByRole("button", { name: "Apagar servidor para sempre" }) as HTMLButtonElement;
+    await userEvent.type(form.getByLabelText(/para apagar/), "os parças");
+    expect(botao.disabled).toBe(true); // maiúsculas contam, como no servidor
+    await userEvent.clear(form.getByLabelText(/para apagar/));
+    await userEvent.type(form.getByLabelText(/para apagar/), " Os Parças ");
+    await userEvent.click(botao);
+
+    await vi.waitFor(() => expect(calls.find((c) => c.key === "DELETE /api/servers/7")?.body).toEqual({ confirm: " Os Parças " }));
+    expect(await screen.findByText(/Servidor "Os Parças" apagado/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Os Parças" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByLabelText("Mensagem em # avisos")).toBeTruthy(); // abriu o outro servidor
+  });
+
+  it("apagar servidor recusado: mostra o erro do servidor e nada some", async () => {
+    stubApi(base(ana, dono, { "DELETE /api/servers/7": () => ({ status: 400, body: { error: "Para confirmar, digite o nome do servidor exatamente como ele é." } }) }));
+    render(<App />);
+    const painel = await abrirPosse();
+    const form = within(painel.getByRole("form", { name: "Apagar servidor" }));
+    await userEvent.type(form.getByLabelText(/para apagar/), "Os Parças");
+    await userEvent.click(form.getByRole("button", { name: "Apagar servidor para sempre" }));
+    expect((await form.findByRole("alert")).textContent).toContain("exatamente como ele é");
+    expect(screen.getByRole("button", { name: "Os Parças" })).toBeTruthy();
+  });
+
+  it("membro de um servidor apagado pelo dono: o servidor some, a janela fecha e aparece o aviso, sem quebrar a tela", async () => {
+    stubApi(base(beto, comum, {}, [{ ...parcas, ownerId: 1 }, outro]));
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    await screen.findByRole("dialog", { name: "Configurações de Os Parças" });
+    act(() => ws().emit({ type: "server.deleted", serverId: 7 }));
+    expect(await screen.findByText(/O servidor "Os Parças" foi apagado por quem era dono/)).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Os Parças" })).toBeNull();
+    expect(await screen.findByLabelText("Mensagem em # avisos")).toBeTruthy();
+    // aviso repetido (outro aparelho, reconexão) não faz nada
+    act(() => ws().emit({ type: "server.deleted", serverId: 7 }));
+    expect(screen.getAllByText(/foi apagado por quem era dono/)).toHaveLength(1);
+  });
+
+  it("estava na sala de voz do servidor apagado: a chamada acaba neste aparelho", async () => {
+    stubApi(base(beto, comum, {}, [parcas, outro]));
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "🔊 sala-1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Entrar na sala" }));
+    act(() => ws().emit({ type: "voice.joined", serverId: 7, channelId: 4, user: beto }));
+    const barra = await screen.findByRole("group", { name: "Chamada de voz" });
+    await vi.waitFor(() => expect(within(barra).getByText("Voz conectada")).toBeTruthy());
+
+    act(() => ws().emit({ type: "server.deleted", serverId: 7 }));
+    await vi.waitFor(() => expect(screen.queryByRole("group", { name: "Chamada de voz" })).toBeNull());
+    expect(livekit.FakeRoom.instances[0].disconnect).toHaveBeenCalled();
+  });
+
+  it("recebeu a posse por outro aparelho: vira dono na tela e vê a aba", async () => {
+    stubApi(base(beto, comum));
+    render(<App />);
+    await screen.findByRole("button", { name: "⚙ Servidor" });
+    act(() => ws().emit({ type: "server.owner_changed", serverId: 7, ownerId: 2, previousOwnerId: 1 }));
+    expect(await screen.findByText(/Agora você é dono de "Os Parças"/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "⚙ Servidor" }));
+    expect(within(await screen.findByRole("dialog", { name: "Configurações de Os Parças" })).getByRole("tab", { name: "Posse e exclusão" })).toBeTruthy();
+  });
+
+  it("excluir conta sendo dona: explica e leva direto à aba de posse do servidor, sem pedir a senha", async () => {
+    const calls = stubApi(base(ana, dono, {}, [parcas, outro]));
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Minha conta" }));
+    await userEvent.click(janela.getByRole("button", { name: "Excluir minha conta…" }));
+    const aviso = within(janela.getByRole("status", { name: "Servidores de que você é dono" }));
+    expect(aviso.getByText("Os Parças")).toBeTruthy();
+    expect(aviso.queryByText("Trampo")).toBeNull(); // desse ela é só membro
+    expect(janela.queryByRole("button", { name: "Excluir para sempre" })).toBeNull();
+
+    await userEvent.click(aviso.getByRole("button", { name: "Transferir ou apagar Os Parças" }));
+    const painel = await screen.findByRole("dialog", { name: "Configurações de Os Parças" });
+    expect(within(painel).getByRole("tab", { name: "Posse e exclusão" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.queryByRole("dialog", { name: "Minha conta" })).toBeNull();
+    expect(calls.some((c) => c.key === "POST /api/auth/delete-account")).toBe(false);
+  });
+
+  it("excluir conta: se o servidor recusa por posse (409), mostra os servidores dele em vez de só o erro", async () => {
+    stubApi(
+      base(beto, comum, {
+        "POST /api/auth/delete-account": () => ({
+          status: 409,
+          body: { error: "Você é dona ou dono de: Trampo. Passe a posse…", ownedServers: [{ id: 8, name: "Trampo" }] },
+        }),
+      }),
+    );
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Minha conta" }));
+    const janela = within(await screen.findByRole("dialog", { name: "Minha conta" }));
+    await userEvent.click(janela.getByRole("button", { name: "Excluir minha conta…" }));
+    await userEvent.type(janela.getByLabelText(/Digite o seu usuário/), "beto");
+    await userEvent.type(janela.getByLabelText(/Senha \(deixe em branco/), "senha-bem-longa");
+    await userEvent.click(janela.getByRole("button", { name: "Excluir para sempre" }));
+    const aviso = within(await janela.findByRole("status", { name: "Servidores de que você é dono" }));
+    expect(aviso.getByText("Trampo")).toBeTruthy();
+    expect(aviso.getByRole("button", { name: "Transferir ou apagar Trampo" })).toBeTruthy();
+    expect(janela.queryByRole("alert")).toBeNull();
+  });
+
+  it("convites com prazo: mostra até quando vale, o vencido e o aviso dos 7 dias", async () => {
+    stubApi(
+      base(ana, dono, {
+        "GET /api/servers/7/invites": () => ({
+          status: 200,
+          body: {
+            invites: [
+              { code: "pendente111", createdBy: ana, createdAt: "2026-12-01T10:00:00.000Z", usedBy: null, usedAt: null, expiresAt: "2026-12-08T10:00:00.000Z", status: "pending" },
+              { code: "vencido2222", createdBy: ana, createdAt: "2026-11-20T10:00:00.000Z", usedBy: null, usedAt: null, expiresAt: "2026-11-27T10:00:00.000Z", status: "expired" },
+            ],
+            limit: 10,
+            used: 1,
+            remaining: 9,
+            canSeeAll: true,
+          },
+        }),
+        "POST /api/servers/7/invites": () => ({ status: 201, body: { code: "novo99999999", expiresAt: "2026-12-10T10:00:00.000Z", limit: 10, used: 2, remaining: 8 } }),
+      }),
+    );
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "⚙ Servidor" }));
+    const painel = within(await screen.findByRole("dialog", { name: "Configurações de Os Parças" }));
+    expect((await painel.findByText(/restam/)).textContent).toContain("por 7 dias");
+    expect(painel.getByText(/Pendente/).textContent).toMatch(/vale até \d{2}\/12\/2026/);
+    expect(painel.getByText(/Venceu em/)).toBeTruthy();
+    // o vencido não oferece copiar nem revogar
+    expect(painel.getAllByRole("button", { name: "Copiar link" })).toHaveLength(1);
+    await userEvent.click(painel.getByRole("button", { name: "Criar convite" }));
+    expect(await painel.findByText(/Vale até \d{2}\/12\/2026/)).toBeTruthy();
+  });
+
+  it("convidar amigos pela barra lateral avisa que o link vale por 7 dias", async () => {
+    stubApi(base(ana, dono, { "POST /api/servers/7/invites": () => ({ status: 201, body: { code: "abc123", expiresAt: "2026-12-10T10:00:00.000Z" } }) }));
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Convidar amigos" }));
+    expect(await screen.findByText("Vale para 1 pessoa, por 7 dias.")).toBeTruthy();
   });
 });

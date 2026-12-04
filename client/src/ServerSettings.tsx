@@ -7,11 +7,13 @@ import { UserName, useProfiles } from "./profiles";
 import { useSocket, type Member } from "./socket";
 import { useDialog } from "./useDialog";
 
-type Tab = "nickname" | "general" | "invites" | "roles" | "members" | "bans" | "log";
+export type Tab = "nickname" | "general" | "invites" | "roles" | "members" | "bans" | "log" | "ownership";
 
 const errorText = (err: unknown, fallback = "Algo deu errado") => (err instanceof Error ? err.message : fallback);
 const when = (iso: string) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const inviteLink = (code: string) => `${window.location.origin}/convite/${code}`;
+/** Quantos dias um convite novo vale (o servidor decide; aqui é só o texto). */
+export const INVITE_DAYS = 7;
 /** Durações do timeout: minutos e o texto de cada uma. */
 const TIMEOUT_CHOICES: [number, string][] = [[1, "1 minuto"], [5, "5 minutos"], [10, "10 minutos"], [60, "1 hora"], [1440, "1 dia"], [10080, "1 semana"]];
 
@@ -145,7 +147,9 @@ interface InviteInfo {
   createdAt: string;
   usedBy: { id: number; username: string } | null;
   usedAt: string | null;
-  status: "pending" | "used" | "revoked";
+  /** Até quando o convite pendente vale (convites antigos não têm prazo). */
+  expiresAt?: string | null;
+  status: "pending" | "used" | "revoked" | "expired";
 }
 interface InvitesData {
   invites: InviteInfo[];
@@ -158,7 +162,7 @@ interface InvitesData {
 function InvitesTab({ serverId, canInvite, canManage }: { serverId: number; canInvite: boolean; canManage: boolean }) {
   const { user } = useAuth();
   const [data, setData] = useState<InvitesData | null>(null);
-  const [fresh, setFresh] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<{ code: string; expiresAt: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -173,8 +177,8 @@ function InvitesTab({ serverId, canInvite, canManage }: { serverId: number; canI
   async function create() {
     setError(null);
     try {
-      const d = await api<{ code: string }>(`/api/servers/${serverId}/invites`, "POST");
-      setFresh(d.code);
+      const d = await api<{ code: string; expiresAt?: string }>(`/api/servers/${serverId}/invites`, "POST");
+      setFresh({ code: d.code, expiresAt: d.expiresAt ?? null });
       await load();
     } catch (err) {
       setError(errorText(err));
@@ -184,7 +188,7 @@ function InvitesTab({ serverId, canInvite, canManage }: { serverId: number; canI
     setError(null);
     try {
       await api<void>(`/api/servers/${serverId}/invites/${code}`, "DELETE");
-      if (fresh === code) setFresh(null);
+      if (fresh?.code === code) setFresh(null);
       await load();
     } catch (err) {
       setError(errorText(err));
@@ -192,20 +196,27 @@ function InvitesTab({ serverId, canInvite, canManage }: { serverId: number; canI
   }
 
   const statusText = (i: InviteInfo) =>
-    i.status === "used" ? `Usado por ${i.usedBy?.username}${i.usedAt ? ` em ${when(i.usedAt)}` : ""}` : i.status === "revoked" ? "Revogado" : "Pendente (ninguém usou ainda)";
+    i.status === "used"
+      ? `Usado por ${i.usedBy?.username}${i.usedAt ? ` em ${when(i.usedAt)}` : ""}`
+      : i.status === "revoked"
+        ? "Revogado"
+        : i.status === "expired"
+          ? `Venceu${i.expiresAt ? ` em ${when(i.expiresAt)}` : ""} (ninguém usou)`
+          : `Pendente (ninguém usou ainda)${i.expiresAt ? ` · vale até ${when(i.expiresAt)}` : ""}`;
 
   return (
     <section aria-label="Convites">
       <p className="muted">
-        Cada link vale <strong>uma única vez</strong>. {data && <>Você usou <strong>{data.used}</strong> de <strong>{data.limit}</strong> convites; restam <strong>{data.remaining}</strong>. Revogar um convite que ninguém usou devolve a vaga.</>}
+        Cada link vale <strong>uma única vez</strong> e <strong>por {INVITE_DAYS} dias</strong>. {data && <>Você usou <strong>{data.used}</strong> de <strong>{data.limit}</strong> convites; restam <strong>{data.remaining}</strong>. Revogar um convite que ninguém usou, ou deixá-lo vencer, devolve a vaga.</>}
       </p>
       {canInvite && (
         <button type="button" onClick={() => void create()} disabled={data?.remaining === 0}>Criar convite</button>
       )}
       {fresh && (
         <div className="link-box" role="status">
-          <input readOnly value={inviteLink(fresh)} aria-label="Link do novo convite" onFocus={(e) => e.currentTarget.select()} />
-          <button type="button" className="small" onClick={() => void navigator.clipboard?.writeText(inviteLink(fresh))}>Copiar</button>
+          <input readOnly value={inviteLink(fresh.code)} aria-label="Link do novo convite" onFocus={(e) => e.currentTarget.select()} />
+          <button type="button" className="small" onClick={() => void navigator.clipboard?.writeText(inviteLink(fresh.code))}>Copiar</button>
+          {fresh.expiresAt && <span className="muted">Vale até {when(fresh.expiresAt)}.</span>}
         </div>
       )}
       {error && <p role="alert" className="error">{error}</p>}
@@ -351,7 +362,7 @@ function MembersTab({ serverId, access, isOwner, canKick }: { serverId: number; 
   useEffect(
     () =>
       subscribe((event) => {
-        if ((event.type === "member.removed" || event.type === "roles.changed" || event.type === "member.joined" || event.type === "member.updated" || event.type === "member.timeout") && event.serverId === serverId) load();
+        if ((event.type === "member.removed" || event.type === "roles.changed" || event.type === "member.joined" || event.type === "member.updated" || event.type === "member.timeout" || event.type === "server.owner_changed") && event.serverId === serverId) load();
       }),
     [subscribe, serverId, load],
   );
@@ -509,6 +520,115 @@ function LogTab({ serverId }: { serverId: number }) {
   );
 }
 
+// ---------------------------------------------------------------- Posse e exclusão
+
+/** O nome digitado bate com o do servidor? (o servidor confere do mesmo jeito: ignora espaços nas pontas) */
+const sameName = (typed: string, name: string) => typed.trim() !== "" && typed.trim() === name.trim();
+
+/** Só o dono: passar a posse para outro membro ou apagar o servidor de vez (as duas pedem o nome digitado). */
+function OwnershipTab({
+  server,
+  onTransferred,
+  onDeleted,
+}: {
+  server: { id: number; name: string };
+  onTransferred: (newOwner: { id: number; username: string }) => void;
+  onDeleted: () => void;
+}) {
+  const { user } = useAuth();
+  const [members, setMembers] = useState<Member[] | null>(null);
+  const [target, setTarget] = useState<number | null>(null);
+  const [transferName, setTransferName] = useState("");
+  const [transferError, setTransferError] = useState<string | null>(null);
+  const [deleteName, setDeleteName] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api<{ members: Member[] }>(`/api/servers/${server.id}/members`)
+      .then((d) => setMembers(d.members.filter((m) => !m.isOwner && m.id !== user?.id)))
+      .catch((err) => setTransferError(errorText(err, "Não foi possível carregar os membros")));
+  }, [server.id, user?.id]);
+
+  async function transfer(e: FormEvent) {
+    e.preventDefault();
+    const to = members?.find((m) => m.id === target);
+    if (!to) return;
+    setTransferError(null);
+    setBusy(true);
+    try {
+      await api(`/api/servers/${server.id}/transfer`, "POST", { userId: to.id, confirm: transferName });
+      onTransferred({ id: to.id, username: to.username });
+    } catch (err) {
+      setTransferError(errorText(err));
+      setBusy(false);
+    }
+  }
+
+  async function remove(e: FormEvent) {
+    e.preventDefault();
+    setDeleteError(null);
+    setBusy(true);
+    try {
+      await api<void>(`/api/servers/${server.id}`, "DELETE", { confirm: deleteName });
+      onDeleted();
+    } catch (err) {
+      setDeleteError(errorText(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-label="Posse e exclusão">
+      <h3>Transferir posse</h3>
+      <p className="muted">
+        O novo dono passa a ter todas as permissões, inclusive a de apagar o servidor. Você continua no servidor como membro comum (cargo padrão) e só volta a ser dono se ele devolver a posse.
+      </p>
+      {members && members.length === 0 ? (
+        <p className="muted">Ainda não há outro membro para receber a posse. Convide alguém primeiro, ou apague o servidor abaixo.</p>
+      ) : (
+        <form className="stack-form" onSubmit={transfer} aria-label="Transferir posse">
+          <label>
+            Novo dono
+            <select value={target ?? ""} onChange={(e) => setTarget(e.target.value === "" ? null : Number(e.target.value))} disabled={!members}>
+              <option value="">Escolha um membro…</option>
+              {(members ?? []).map((m) => (
+                <option key={m.id} value={m.id}>{m.nickname ? `${m.nickname} (${m.username})` : m.username}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Digite o nome do servidor ({server.name}) para confirmar
+            <input value={transferName} onChange={(e) => setTransferName(e.target.value)} autoComplete="off" />
+          </label>
+          {transferError && <p role="alert" className="error">{transferError}</p>}
+          <button type="submit" className="small danger" disabled={busy || target === null || !sameName(transferName, server.name)}>
+            Transferir posse
+          </button>
+        </form>
+      )}
+
+      <hr />
+      <div className="danger-zone">
+        <h3>Zona de perigo: apagar o servidor</h3>
+        <p className="muted">
+          Apaga <strong>para sempre</strong> o servidor e tudo o que há nele: canais, mensagens, arquivos e áudios enviados, enquetes, cargos, convites e o log. Todos os membros perdem o acesso na hora e quem estiver numa sala de voz dele sai da chamada. Não dá para desfazer. Cópias de segurança antigas somem em até 14 dias.
+        </p>
+        <form className="stack-form" onSubmit={remove} aria-label="Apagar servidor">
+          <label>
+            Digite o nome do servidor ({server.name}) para apagar
+            <input value={deleteName} onChange={(e) => setDeleteName(e.target.value)} autoComplete="off" />
+          </label>
+          {deleteError && <p role="alert" className="error">{deleteError}</p>}
+          <button type="submit" className="small danger" disabled={busy || !sameName(deleteName, server.name)}>
+            Apagar servidor para sempre
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+}
+
 // ---------------------------------------------------------------- Janela
 
 export function ServerSettings({
@@ -518,6 +638,8 @@ export function ServerSettings({
   startTab,
   onClose,
   onLeft,
+  onTransferred,
+  onDeleted,
 }: {
   server: { id: number; name: string; iconVersion?: number };
   isOwner: boolean;
@@ -526,6 +648,10 @@ export function ServerSettings({
   onClose: () => void;
   /** Chamado depois de a pessoa sair do servidor. */
   onLeft: (serverId: number) => void;
+  /** Chamado depois de o dono passar a posse para outro membro. */
+  onTransferred?: (serverId: number, newOwner: { id: number; username: string }) => void;
+  /** Chamado depois de o dono apagar o servidor. */
+  onDeleted?: (serverId: number) => void;
 }) {
   const dialog = useDialog(onClose);
   const canInvite = access.can("invite") || access.can("manage_invites");
@@ -538,6 +664,7 @@ export function ServerSettings({
     { id: "members", label: "Membros", visible: isOwner || canKick },
     { id: "bans", label: "Banidos", visible: canKick },
     { id: "log", label: "Log", visible: access.can("view_log") },
+    { id: "ownership", label: "Posse e exclusão", visible: isOwner },
   ];
   const visible = tabs.filter((t) => t.visible);
   const [tab, setTab] = useState<Tab | null>(startTab ?? null);
@@ -579,6 +706,13 @@ export function ServerSettings({
         {current === "members" && <MembersTab serverId={server.id} access={access} isOwner={isOwner} canKick={canKick} />}
         {current === "bans" && <BansTab serverId={server.id} />}
         {current === "log" && <LogTab serverId={server.id} />}
+        {current === "ownership" && (
+          <OwnershipTab
+            server={server}
+            onTransferred={(newOwner) => (onTransferred ? onTransferred(server.id, newOwner) : onClose())}
+            onDeleted={() => (onDeleted ? onDeleted(server.id) : onLeft(server.id))}
+          />
+        )}
         {!isOwner && (
           <div>
             <hr />
