@@ -11,7 +11,9 @@ Restart=always
 RestartSec=3
 # Isolamento básico
 NoNewPrivileges=true
-ProtectSystem=full
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
 ReadWritePaths=/var/lib/concord
 
 [Install]

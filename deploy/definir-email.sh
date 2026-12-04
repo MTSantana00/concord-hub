@@ -3,6 +3,7 @@
 # Rode NA VM:  bash ~/concord/definir-email.sh
 # A senha de app é digitada com o campo oculto: não fica no histórico do terminal nem passa pelo chat.
 set -euo pipefail
+umask 077
 
 ENV_FILE="${ENV_FILE:-$HOME/concord/concord.env}"
 [ -f "$ENV_FILE" ] || { echo "Não achei $ENV_FILE"; exit 1; }
