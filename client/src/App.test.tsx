@@ -3195,6 +3195,17 @@ describe("voz melhor: dispositivos, volume, ensurdecer, apertar para falar e tir
     expect(await within(barra).findByText(/Filtro forte de ruído: ativo/)).toBeTruthy();
   });
 
+  it("filtro de ruído: o aviso mostra o modo leve e acompanha a troca para o filtro completo quando ele termina de baixar", async () => {
+    stubApi(base());
+    const barra = await entrar();
+    const processor = { name: "concord-noise-suppression", engine: "leve" };
+    sala().localParticipant.pubs.microphone = { audioTrack: { setProcessor: vi.fn(async () => {}), stopProcessor: vi.fn(async () => {}), getProcessor: () => processor } };
+    await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
+    expect(await within(barra).findByText(/Filtro forte de ruído: ativo, no modo leve/, {}, { timeout: 5000 })).toBeTruthy();
+    processor.engine = "deepfilter"; // o completo chegou
+    expect(await within(barra).findByText("Filtro forte de ruído: ativo. Só a sua voz sai para a sala.", {}, { timeout: 5000 })).toBeTruthy();
+  });
+
   it("filtro de ruído que não consegue ligar avisa o motivo", async () => {
     stubApi(base());
     const barra = await entrar();

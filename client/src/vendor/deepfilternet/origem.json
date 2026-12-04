@@ -1,0 +1,7 @@
+{
+  "name": "DeepFilterNet3 (motor e modelo, compilados pelo Concord; veja scripts/deepfilternet)",
+  "version": "0.5.7-pre (7b14b89)",
+  "license": "MIT OR Apache-2.0",
+  "homepage": "https://github.com/Rikorose/DeepFilterNet",
+  "author": "Hendrik Schröter"
+}

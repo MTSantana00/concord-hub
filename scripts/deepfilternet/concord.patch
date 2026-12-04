@@ -1,0 +1,46 @@
+diff --git a/libDF/Cargo.toml b/libDF/Cargo.toml
+index c0f3271..03fa100 100644
+--- a/libDF/Cargo.toml
++++ b/libDF/Cargo.toml
+@@ -84,7 +84,6 @@ nightly-features = []
+ capi = ["tract", "default-model", "dep:ndarray", "logging"]
+ wasm = [
+   "tract",
+-  "default-model",
+   "dep:ndarray",
+   "dep:wasm-bindgen",
+   "dep:getrandom",
+diff --git a/libDF/src/wasm.rs b/libDF/src/wasm.rs
+index 2e02095..c294b30 100644
+--- a/libDF/src/wasm.rs
++++ b/libDF/src/wasm.rs
+@@ -11,7 +11,11 @@ pub struct DFState(crate::tract::DfTract);
+ #[wasm_bindgen]
+ impl DFState {
+     fn new(model_bytes: &[u8], channels: usize, atten_lim: f32) -> Self {
+-        let r_params = RuntimeParams::default_with_ch(channels).with_atten_lim(atten_lim);
++        // Concord: os mesmos limites do programa oficial `deep-filter` (-15/35/35 dB). Os padrões da biblioteca
++        // (-10/30/20) zeram quadros de fala com ruído forte e cortam a voz.
++        let r_params = RuntimeParams::default_with_ch(channels)
++            .with_atten_lim(atten_lim)
++            .with_thresholds(-15., 35., 35.);
+         let df_params = DfParams::from_bytes(model_bytes).expect("Could not load model from path");
+         let m =
+             DfTract::new(df_params, &r_params).expect("Could not initialize DeepFilter runtime.");
+@@ -67,6 +71,16 @@ pub unsafe fn df_set_post_filter_beta(st: *mut DFState, beta: f32) {
+     state.0.set_pf_beta(beta)
+ }
+ 
++/// Concord: como df_process_frame, mas escreve no buffer de saída (sem criar um array novo a cada 10 ms).
++/// Devolve a SNR local do quadro.
++#[wasm_bindgen]
++pub unsafe fn df_process_frame_into(st: *mut DFState, input: &[f32], output: &mut [f32]) -> f32 {
++    let state = st.as_mut().expect("Invalid pointer");
++    let input = ArrayView2::from_shape((1, state.0.hop_size), input).unwrap();
++    let output = ArrayViewMut2::from_shape((1, state.0.hop_size), output).unwrap();
++    state.0.process(input, output).expect("Failed to process DF frame")
++}
++
+ /// Processes a chunk of samples.
+ ///
+ /// Args:
