@@ -7,6 +7,8 @@ import { useSocket } from "./socket";
 export interface Dm {
   id: number;
   user: { id: number; username: string; online: boolean; displayName?: string | null; about?: string; statusKind?: string; statusText?: string; avatarVersion?: number };
+  /** false = não dividem mais nenhum servidor: a conversa fica só para leitura. */
+  canSend?: boolean;
 }
 
 /** Conversas diretas: a lista, qual está aberta, e como abrir uma com alguém. */
@@ -84,6 +86,7 @@ export function DmList({ dms, selectedId, onSelect }: { dms: Dm[]; selectedId: n
             <span className={`dot ${d.user.online ? "on" : "off"}`} role="img" aria-label={d.user.online ? "online" : "offline"} />
             <Avatar id={d.user.id} username={d.user.username} size={20} />
             <UserName id={d.user.id} username={d.user.username} />
+            {d.canSend === false && <span className="dm-lock" role="img" aria-label="só leitura" title="Conversa só para leitura">🔒</span>}
             <Badge count={notify.count("dm", d.id)} muted={notify.isMuted("dm", d.id)} />
           </button>
         </li>

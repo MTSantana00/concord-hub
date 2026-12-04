@@ -9,6 +9,7 @@ import { ProfilesProvider } from "./profiles";
 import { NotifyProvider } from "./Notifications";
 import { SocketProvider } from "./socket";
 import { Workspace } from "./Workspace";
+import { InviteAccept, InviteBanner, useInvitePreview } from "./InvitePreview";
 
 /** Pega o código de /convite/<código>; null se o endereço não for de convite. */
 function inviteFromPath(pathname: string): string | null {
@@ -20,6 +21,9 @@ function Shell() {
   const { user, loading, onboarding } = useAuth();
   // Lido uma vez: depois do login o endereço ainda tem o convite, e o Workspace o consome
   const [inviteCode] = useState(() => inviteFromPath(window.location.pathname));
+  // Prévia do convite (quem convidou, para qual servidor); já logado, a pessoa confirma antes de entrar
+  const inviteCheck = useInvitePreview(inviteCode, user?.id ?? null);
+  const [inviteDecision, setInviteDecision] = useState<"accept" | "decline" | null>(null);
   // O que o login com Google/GitHub deixou na barra de endereço (erro, sucesso ou "escolha o apelido"); lido uma vez
   const [flash, setFlash] = useState<OAuthFlash | null>(() => readOAuthFlash());
   useEffect(() => clearOAuthParams(), []);
@@ -44,7 +48,7 @@ function Shell() {
     return (
       <main className="center">
         <div className="stack">
-          {inviteCode && <p className="invite-note">Você foi convidado! Entre ou crie uma conta para aceitar.</p>}
+          {inviteCode && <InviteBanner check={inviteCheck} />}
           <AuthForm inviteCode={inviteCode} notice={flash?.kind === "erro" ? flash.text : null} />
         </div>
       </main>
@@ -53,6 +57,27 @@ function Shell() {
   if (user.mustChangePassword) return <ForcePasswordChange />;
   if (user.emailPending) return <VerifyEmailGate user={user} />;
   if (onboarding) return <NotifyOnboarding user={user} />; // conta recém-criada: pergunta das notificações
+  // Convite válido de um servidor em que a pessoa ainda não está: pergunta antes. Já é membro, convite usado
+  // (inclusive por ela, no cadastro), inválido ou sem resposta: segue como antes (o Workspace tenta entrar e mostra o erro).
+  if (inviteCode && inviteDecision === null && inviteCheck) {
+    if (inviteCheck.kind === "loading") return <main className="center"><p className="muted">Carregando o convite...</p></main>;
+    if (inviteCheck.kind === "valid" && !inviteCheck.info.alreadyMember) {
+      return (
+        <main className="center">
+          <div className="stack">
+            <InviteAccept
+              info={inviteCheck.info}
+              onAccept={() => setInviteDecision("accept")}
+              onDecline={() => {
+                window.history.replaceState(null, "", "/");
+                setInviteDecision("decline");
+              }}
+            />
+          </div>
+        </main>
+      );
+    }
+  }
   return (
     <>
       {flash && flash.kind !== "apelido" && (
@@ -63,7 +88,7 @@ function Shell() {
     <SocketProvider>
       <ProfilesProvider>
         <NotifyProvider>
-          <Workspace inviteCode={inviteCode} />
+          <Workspace inviteCode={inviteDecision === "decline" ? null : inviteCode} />
         </NotifyProvider>
       </ProfilesProvider>
     </SocketProvider>

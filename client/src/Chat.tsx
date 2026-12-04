@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useContext, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
-import { api, uploadAudio, uploadFile } from "./api";
+import { ApiError, api, uploadAudio, uploadFile } from "./api";
+import { FALLBACK_MAX_FILE_BYTES, forgetUploadLimits, formatBytes, loadUploadLimits, uploadProblem, type UploadLimits } from "./uploadLimits";
 import { AudioPlayer } from "./AudioPlayer";
 import { AudioRecorder } from "./AudioRecorder";
 import { useAuth } from "./AuthContext";
@@ -17,7 +18,8 @@ import { useSocket, type Member, type Message, type Reaction } from "./socket";
 import { COMMANDS, localCommand, parsePollCommand, suggestions } from "./slashCommands";
 
 const MAX_LENGTH = 2000;
-const MAX_FILE_BYTES = 8 * 1024 * 1024;
+/** Conversa direta sem servidor em comum (ex.: depois de um ban), quando o servidor não manda o motivo. */
+const DM_CLOSED_TEXT = "Vocês não estão mais em nenhum servidor em comum, então esta conversa ficou só para leitura.";
 const TYPING_SHOW_MS = 6000;
 const TYPING_SEND_MS = 2000;
 
@@ -116,6 +118,10 @@ export function Chat({
   const inputRef = useRef<HTMLInputElement>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  /** Conversa direta só para leitura: o motivo (mostrado no lugar da caixa de texto), ou null se dá para escrever. */
+  const [dmClosed, setDmClosed] = useState<string | null>(null);
+  /** Tamanhos máximos e cota do dia, do servidor (null enquanto não chegou ou se a rota não respondeu). */
+  const [limits, setLimits] = useState<UploadLimits | null>(null);
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -187,9 +193,10 @@ export function Chat({
   // Histórico: ao abrir o canal e a cada reconexão (pode ter perdido mensagens)
   useEffect(() => {
     let cancelled = false;
-    api<{ messages: Message[]; hasMore: boolean }>(`${basePath}/messages`)
+    api<{ messages: Message[]; hasMore: boolean; canSend?: boolean; readOnlyReason?: string }>(`${basePath}/messages`)
       .then((d) => {
         if (cancelled) return;
+        if (isDm) setDmClosed(d.canSend === false ? (d.readOnlyReason ?? DM_CLOSED_TEXT) : null);
         // Se o usuário já carregou mensagens mais antigas que esta página, quem diz se há mais é ele.
         // As duas atualizações abaixo saem juntas, num único render (senão o botão "carregar
         // anteriores" aparece depois da rolagem e o fim da lista fica fora de vista).
@@ -341,11 +348,40 @@ export function Chat({
     }
   }
 
-  function choose(file: File | undefined) {
+  // Limites de envio: para avisar antes de mandar um arquivo que o servidor recusaria
+  useEffect(() => {
+    let alive = true;
+    void loadUploadLimits().then((l) => alive && setLimits(l));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  async function refreshLimits() {
+    forgetUploadLimits();
+    const l = await loadUploadLimits();
+    setLimits(l);
+    return l;
+  }
+
+  /** O envio foi recusado com 403 numa conversa direta: confere se ela ficou só para leitura (não há aviso em tempo real). */
+  function recheckDm(err: unknown) {
+    if (!isDm || !(err instanceof ApiError) || err.status !== 403) return;
+    api<{ canSend?: boolean; readOnlyReason?: string }>(`${basePath}/messages`)
+      .then((d) => d.canSend === false && setDmClosed(d.readOnlyReason ?? DM_CLOSED_TEXT))
+      .catch(() => {});
+  }
+
+  async function choose(file: File | undefined) {
     if (!file) return;
     setSendError(null);
     if (file.size === 0) return setSendError("Esse arquivo está vazio");
-    if (file.size > MAX_FILE_BYTES) return setSendError("O arquivo é grande demais (limite de 8 MB)");
+    const quick = uploadProblem(file.size, "file", limits);
+    if (quick) return setSendError(quick);
+    // a cota do dia pode ter mudado (outro aparelho): confere com o servidor antes de aceitar o arquivo
+    const fresh = await loadUploadLimits();
+    const problem = uploadProblem(file.size, "file", fresh ?? limits);
+    if (fresh) setLimits(fresh);
+    if (problem) return setSendError(problem);
     const isImg = /^image\/(png|jpe?g|webp|gif)$/.test(file.type);
     setPending({ file, previewUrl: isImg ? URL.createObjectURL(file) : null });
   }
@@ -354,14 +390,14 @@ export function Chat({
     const file = e.clipboardData?.files?.[0];
     if (file) {
       e.preventDefault();
-      choose(file);
+      void choose(file);
     }
   }
 
   function onDrop(e: DragEvent) {
     e.preventDefault();
     setDragging(false);
-    choose(e.dataTransfer?.files?.[0]);
+    void choose(e.dataTransfer?.files?.[0]);
   }
 
   // Quem dá para mencionar: os membros do servidor deste canal (nas conversas diretas não há lista)
@@ -446,18 +482,28 @@ export function Chat({
       }
       setMessages((prev) => merge(prev, [d.message]));
       setText("");
+      if (pending) void refreshLimits(); // a cota usada mudou
       setPending(null);
       setReplyingTo(null);
     } catch (err) {
       setSendError(err instanceof Error ? err.message : "Não foi possível enviar");
+      recheckDm(err);
     } finally {
       setSending(false);
     }
   }
 
   async function sendAudio(blob: Blob, durationMs: number) {
-    const d = await uploadAudio<{ message: Message }>(`${basePath}/audio`, blob, durationMs);
-    setMessages((prev) => merge(prev, [d.message]));
+    const problem = uploadProblem(blob.size, "audio", (await loadUploadLimits()) ?? limits);
+    if (problem) throw new Error(problem);
+    try {
+      const d = await uploadAudio<{ message: Message }>(`${basePath}/audio`, blob, durationMs);
+      setMessages((prev) => merge(prev, [d.message]));
+      void refreshLimits();
+    } catch (err) {
+      recheckDm(err);
+      throw err;
+    }
   }
 
   async function saveEdit(original: Message) {
@@ -840,8 +886,10 @@ export function Chat({
           <button type="button" className="small secondary" aria-label="Remover anexo" onClick={() => setPending(null)}>✕</button>
         </div>
       )}
-      {readOnly ? (
-        <p className="muted read-only-note" role="note">🔒 Este canal é somente leitura: só quem gerencia os canais escreve aqui.</p>
+      {readOnly || dmClosed !== null ? (
+        <p className="muted read-only-note" role="note">
+          🔒 {dmClosed ?? "Este canal é somente leitura: só quem gerencia os canais escreve aqui."}
+        </p>
       ) : (
       <>
       {suggestions(text, isDm).length > 0 && (
@@ -886,8 +934,8 @@ export function Chat({
         </div>
       )}
       <form className={`composer${text.trim() !== "" || pending ? " has-text" : ""}`} onSubmit={onSubmit}>
-        <input ref={fileRef} type="file" hidden aria-label="Escolher arquivo" onChange={(e) => { choose(e.target.files?.[0]); e.target.value = ""; }} />
-        <button type="button" className="secondary icon-btn" aria-label="Anexar arquivo" title="Anexar imagem ou arquivo (até 8 MB)" onClick={() => fileRef.current?.click()}>
+        <input ref={fileRef} type="file" hidden aria-label="Escolher arquivo" onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
+        <button type="button" className="secondary icon-btn" aria-label="Anexar arquivo" title={`Anexar imagem ou arquivo (até ${formatBytes(limits?.maxFileBytes ?? FALLBACK_MAX_FILE_BYTES)})`} onClick={() => fileRef.current?.click()}>
           <Icon name="attach" />
         </button>
         {!isDm && (

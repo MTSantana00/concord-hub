@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { forgetUploadLimits } from "./uploadLimits";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -4581,5 +4582,167 @@ describe("lista de mensagens: grupos, dias, 'Novas' e mensagens novas sem puxar 
     fireEvent.scroll(lista);
     expect(await screen.findByText("mais antiga")).toBeTruthy();
     expect(calls.filter((c) => c.key === "GET /api/channels/3/messages?before=5")).toHaveLength(1);
+  });
+});
+
+describe("rotas novas do servidor: prévia do convite, DM só leitura e limites de envio (cliente)", () => {
+  const servidor = { id: 7, name: "Os Parças", ownerId: 2, channels: [{ id: 3, name: "geral", type: "text" }] };
+  const prévia = { status: "valid", server: { name: "Os Parças", memberCount: 12 }, invitedBy: "Beto", expiresAt: "2026-12-11T15:00:00.000Z", alreadyMember: false };
+  afterEach(() => window.history.replaceState(null, "", "/"));
+  beforeEach(() => forgetUploadLimits()); // os limites ficam 30 s na memória do módulo
+
+  it("sem login: mostra quem convidou, para qual servidor, quantas pessoas e até quando vale", async () => {
+    window.history.pushState(null, "", "/convite/abc123");
+    stubApi({ "GET /api/auth/me": () => naoLogado, "GET /api/invites/abc123": () => ({ status: 200, body: prévia }) });
+    render(<App />);
+    const card = within(await screen.findByRole("region", { name: "Convite" }));
+    expect((await card.findByText(/te convidou para/)).textContent).toBe("Beto te convidou para Os Parças");
+    expect(card.getByText(/12 pessoas/).textContent).toMatch(/12 pessoas · o convite vale até \d{2}\/12/);
+    expect(card.getByText("Entre ou crie uma conta para aceitar.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Entrar" })).toBeTruthy();
+  });
+
+  it("sem login: convite usado ou vencido avisa antes do cadastro", async () => {
+    window.history.pushState(null, "", "/convite/velho1");
+    stubApi({
+      "GET /api/auth/me": () => naoLogado,
+      "GET /api/invites/velho1": () => ({ status: 410, body: { status: "expired", error: "Esse convite venceu. Peça um novo link a quem te convidou." } }),
+    });
+    render(<App />);
+    const card = within(await screen.findByRole("region", { name: "Convite" }));
+    expect((await card.findByRole("alert")).textContent).toBe("Esse convite venceu. Peça um novo link a quem te convidou.");
+    expect(screen.queryByText(/Você foi convidado!/)).toBeNull();
+  });
+
+  it("sem resposta da prévia (servidor antigo): mostra o aviso de antes", async () => {
+    window.history.pushState(null, "", "/convite/abc123");
+    stubApi({ "GET /api/auth/me": () => naoLogado }); // rota da prévia não existe
+    render(<App />);
+    expect(await screen.findByText("Você foi convidado! Entre ou crie uma conta para aceitar.")).toBeTruthy();
+  });
+
+  it("já logado: pergunta antes de entrar; só entra ao confirmar", async () => {
+    window.history.pushState(null, "", "/convite/abc123");
+    let entrou = false;
+    const calls = stubApi({
+      "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }),
+      "GET /api/invites/abc123": () => ({ status: 200, body: prévia }),
+      "POST /api/invites/abc123/join": () => {
+        entrou = true;
+        return { status: 200, body: { server: servidor } };
+      },
+      "GET /api/servers": () => ({ status: 200, body: { servers: entrou ? [servidor] : [] } }),
+    });
+    render(<App />);
+    const card = within(await screen.findByRole("region", { name: "Convite" }));
+    expect(card.getByText(/te convidou para/).textContent).toBe("Beto te convidou para Os Parças");
+    expect(calls.some((c) => c.key === "POST /api/invites/abc123/join")).toBe(false); // abrir o link não põe ninguém no servidor
+    await userEvent.click(card.getByRole("button", { name: "Entrar em Os Parças" }));
+    expect(await screen.findByRole("button", { name: "# geral" })).toBeTruthy();
+    expect(calls.filter((c) => c.key === "POST /api/invites/abc123/join")).toHaveLength(1);
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("já logado: 'Agora não' não entra e limpa o endereço", async () => {
+    window.history.pushState(null, "", "/convite/abc123");
+    const calls = stubApi({
+      "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }),
+      "GET /api/invites/abc123": () => ({ status: 200, body: prévia }),
+      "GET /api/servers": () => ({ status: 200, body: { servers: [] } }),
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "Agora não" }));
+    expect(await screen.findByText("Criar um servidor")).toBeTruthy();
+    expect(calls.some((c) => c.key.startsWith("POST /api/invites"))).toBe(false);
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("já é membro: não pergunta, abre o servidor", async () => {
+    window.history.pushState(null, "", "/convite/abc123");
+    stubApi({
+      "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }),
+      "GET /api/invites/abc123": () => ({ status: 200, body: { ...prévia, alreadyMember: true } }),
+      "POST /api/invites/abc123/join": () => ({ status: 200, body: { server: servidor } }),
+      "GET /api/servers": () => ({ status: 200, body: { servers: [servidor] } }),
+    });
+    render(<App />);
+    expect(await screen.findByRole("button", { name: "# geral" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Convite" })).toBeNull();
+  });
+
+  const dmBeto = (canSend: boolean) => ({ id: 20, user: { id: 2, username: "beto", online: false }, canSend });
+  const baseDm = (canSend: boolean, extra: Record<string, Handler> = {}) => ({
+    "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }),
+    "GET /api/servers": () => ({ status: 200, body: { servers: [] } }),
+    "GET /api/dms": () => ({ status: 200, body: { dms: [dmBeto(canSend)] } }),
+    "GET /api/dms/20/messages": () => ({
+      status: 200,
+      body: { messages: [], hasMore: false, canSend, ...(canSend ? {} : { readOnlyReason: "Vocês não dividem mais nenhum servidor." }) },
+    }),
+    ...extra,
+  });
+  const abrirDm = async () => {
+    await userEvent.click(await screen.findByRole("button", { name: "Mensagens diretas" }));
+    await userEvent.click(await screen.findByRole("button", { name: /beto/ }));
+  };
+
+  it("DM só leitura: sem caixa de texto, com o motivo; cadeado na lista", async () => {
+    stubApi(baseDm(false));
+    render(<App />);
+    await abrirDm();
+    expect((await screen.findByRole("note")).textContent).toContain("Vocês não dividem mais nenhum servidor.");
+    expect(screen.queryByLabelText("Mensagem para @beto")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Enviar" })).toBeNull();
+    expect(screen.getByRole("img", { name: "só leitura" })).toBeTruthy();
+  });
+
+  it("DM: o envio leva 403 porque a conversa fechou agora: confere e esconde a caixa", async () => {
+    let fechada = false;
+    stubApi(
+      baseDm(true, {
+        "GET /api/dms/20/messages": () => ({
+          status: 200,
+          body: { messages: [], hasMore: false, canSend: !fechada, ...(fechada ? { readOnlyReason: "Vocês não dividem mais nenhum servidor." } : {}) },
+        }),
+        "POST /api/dms/20/messages": () => {
+          fechada = true;
+          return { status: 403, body: { error: "Vocês não dividem mais nenhum servidor." } };
+        },
+      }),
+    );
+    render(<App />);
+    await abrirDm();
+    await userEvent.type(await screen.findByLabelText("Mensagem para @beto"), "oi");
+    await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    expect((await screen.findByRole("note")).textContent).toContain("Vocês não dividem mais nenhum servidor.");
+    expect(screen.queryByLabelText("Mensagem para @beto")).toBeNull();
+  });
+
+  const limites = (extra: object = {}) => ({ maxFileBytes: 1000, maxAudioBytes: 500, maxAudioMs: 300000, dailyBytes: 150 * 1024 * 1024, usedTodayBytes: 0, remainingTodayBytes: 150 * 1024 * 1024, ...extra });
+  const baseCanal = (lim: object) => ({
+    "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }),
+    "GET /api/servers": () => ({ status: 200, body: { servers: [servidor] } }),
+    "GET /api/uploads/limits": () => ({ status: 200, body: lim }),
+  });
+
+  it("arquivo acima do limite do servidor: avisa antes de enviar, com os números", async () => {
+    const calls = stubApi(baseCanal(limites()));
+    render(<App />);
+    const input = await screen.findByLabelText("Escolher arquivo");
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "Anexar arquivo" }).getAttribute("title")).toContain("até 1 KB"));
+    await userEvent.upload(input, new File(["x".repeat(3000)], "grande.pdf", { type: "application/pdf" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("O arquivo tem 3 KB e o limite é de 1 KB.");
+    expect(screen.queryByLabelText("Remover anexo")).toBeNull();
+    expect(calls.some((c) => c.key.includes("/attachments"))).toBe(false);
+  });
+
+  it("cota do dia: avisa quanto ainda dá para enviar", async () => {
+    stubApi(baseCanal(limites({ maxFileBytes: 8 * 1024 * 1024, usedTodayBytes: 150 * 1024 * 1024 - 2048, remainingTodayBytes: 2048 })));
+    render(<App />);
+    const input = await screen.findByLabelText("Escolher arquivo");
+    await userEvent.upload(input, new File(["x".repeat(5000)], "foto.pdf", { type: "application/pdf" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Nas últimas 24 horas você ainda pode enviar 2 KB (o limite é de 150 MB, somando arquivos e áudios), e este arquivo tem 5 KB.",
+    );
   });
 });

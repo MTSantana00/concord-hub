@@ -73,3 +73,6 @@
   .jump-new { transition: transform 0.15s ease; }
   .jump-new:hover { transform: translateY(-1px); }
 }
+
+/* Conversa direta só para leitura: cadeado na lista de conversas */
+.dm-lock { margin-left: auto; font-size: 0.8rem; opacity: 0.8; }

@@ -1,0 +1,8 @@
+/* Prévia do convite (tela de entrar e confirmação de quem já está logado) */
+.invite-card { text-align: center; padding: 14px 16px; border-radius: 10px; background: var(--hover-2); }
+.invite-card.card { max-width: 420px; }
+.invite-card .invite-title { margin: 0; font-size: 1.05rem; line-height: 1.4; }
+.invite-card .invite-meta { margin: 4px 0 0; text-align: center; }
+.invite-card .invite-hint { margin: 8px 0 0; text-align: center; }
+.invite-card.invalid .error { margin: 0; }
+.invite-card .invite-actions { justify-content: center; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
