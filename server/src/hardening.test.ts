@@ -362,9 +362,11 @@ describe("9. 'esqueci a senha' não revela se o e-mail tem conta", () => {
     expect(existe.status).toBe(204);
     expect([naoExiste.status, naoExiste.body]).toEqual([existe.status, existe.body]);
     expect(existe.ms).toBeLessThan(400); // não esperou os 600 ms do envio
-    const antes = sent.length;
-    for (let i = 0; i < 100 && sent.length === antes; i++) await pause(10);
-    expect(sent[sent.length - 1].subject).toMatch(/recuperar/);
+    // o de boas-vindas (também 600 ms, saiu ao confirmar o e-mail) pode chegar antes: espera pelo de recuperação, não pelo último
+    const recuperacao = () => sent.filter((m) => /recuperar/.test(m.subject));
+    for (let i = 0; i < 300 && recuperacao().length === 0; i++) await pause(10);
+    expect(recuperacao()).toHaveLength(1); // só para quem tem conta
+    expect(recuperacao()[0].to).toBe("ana@exemplo.com");
   });
 
   it("trocar a senha com código: toda falha tem a mesma resposta", async () => {
