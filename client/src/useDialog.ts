@@ -6,12 +6,13 @@ const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled):not([typ
  * Janela de verdade para teclado e leitor de tela: ao abrir, o foco vai para ela; Tab e Shift+Tab ficam dentro;
  * Esc fecha; ao fechar, o foco volta para quem abriu. Use: `const dialog = useDialog(onClose)` e `<div role="dialog" {...dialog}>`.
  */
-export function useDialog(onClose: () => void) {
+export function useDialog(onClose: () => void, active = true) {
   const ref = useRef<HTMLDivElement & HTMLFormElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
 
   useEffect(() => {
+    if (!active) return;
     const el = ref.current;
     if (!el) return;
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -40,12 +41,19 @@ export function useDialog(onClose: () => void) {
         first.focus();
       }
     };
+    const containFocus = (e: FocusEvent) => {
+      if (el.contains(e.target as Node)) return;
+      const first = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].find((n) => !n.closest("[hidden]") && getComputedStyle(n).display !== "none" && getComputedStyle(n).visibility !== "hidden");
+      (first ?? el).focus();
+    };
     el.addEventListener("keydown", onKeyDown);
+    document.addEventListener("focusin", containFocus);
     return () => {
       el.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("focusin", containFocus);
       if (opener?.isConnected) opener.focus();
     };
-  }, []);
+  }, [active]);
 
   return { ref, tabIndex: -1 } as const;
 }

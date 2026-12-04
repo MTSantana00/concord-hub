@@ -107,10 +107,17 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
   localStorage.removeItem("concord.onboard");
   localStorage.removeItem("concord.hotkeys");
   reloadHotkeys();
 });
+
+async function openMembersPanel() {
+  const triggers = await screen.findAllByRole("button", { name: "Mostrar membros" });
+  await userEvent.click(triggers[triggers.length - 1]);
+  return screen.findByRole("region", { name: "Membros" });
+}
 
 type Handler = (body: unknown) => { status: number; body?: unknown; headers?: Record<string, string> };
 
@@ -586,6 +593,7 @@ describe("membros e presença", () => {
   it("lista os membros com online primeiro; quem está com o app aberto conta como online", async () => {
     stubApi(base);
     render(<App />);
+    await openMembersPanel();
     await screen.findByText("carla");
 
     // ana (eu) é online mesmo com o retrato dizendo offline; depois carla; beto offline por último
@@ -601,6 +609,7 @@ describe("membros e presença", () => {
   it("atualiza a bolinha quando chega um aviso de presença", async () => {
     stubApi(base);
     render(<App />);
+    await openMembersPanel();
     await screen.findByText("carla");
     const ws = FakeWebSocket.instances[0];
 
@@ -616,6 +625,7 @@ describe("membros e presença", () => {
   it("mostra na hora quem acabou de entrar no servidor", async () => {
     stubApi(base);
     render(<App />);
+    await openMembersPanel();
     await screen.findByText("carla");
 
     const novo = { id: 9, username: "dani", online: false, isOwner: false };
@@ -632,6 +642,7 @@ describe("membros e presença", () => {
   it("mostra o erro se não conseguir carregar os membros", async () => {
     stubApi({ ...base, "GET /api/servers/7/members": () => ({ status: 500, body: { error: "Falhou" } }) });
     render(<App />);
+    await openMembersPanel();
     expect((await screen.findByRole("alert")).textContent).toBe("Falhou");
   });
 });
@@ -661,6 +672,7 @@ describe("mensagens diretas", () => {
   it("clicar no nome de um membro abre a conversa direta com ele", async () => {
     const calls = stubApi({ ...base, "POST /api/dms": () => ({ status: 201, body: { dm: dmBeto } }) });
     render(<App />);
+    await openMembersPanel();
 
     await userEvent.click(await screen.findByRole("button", { name: "Mensagem direta para beto" }));
 
@@ -676,6 +688,7 @@ describe("mensagens diretas", () => {
   it("não há link de conversa no seu próprio nome", async () => {
     stubApi(base);
     render(<App />);
+    await openMembersPanel();
     await screen.findByRole("button", { name: "Mensagem direta para beto" });
     expect(screen.queryByRole("button", { name: "Mensagem direta para ana" })).toBeNull();
   });
@@ -746,6 +759,7 @@ describe("mensagens diretas", () => {
   it("mostra o erro se não conseguir abrir a conversa", async () => {
     stubApi({ ...base, "POST /api/dms": () => ({ status: 404, body: { error: "Usuário não encontrado" } }) });
     render(<App />);
+    await openMembersPanel();
     await userEvent.click(await screen.findByRole("button", { name: "Mensagem direta para beto" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Usuário não encontrado");
   });
@@ -1358,6 +1372,7 @@ describe("voz ao vivo", () => {
   });
 
   it("celular: o menu de canais abre e fecha pelo botão e fecha sozinho ao escolher um canal", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
     stubApi(base());
     render(<App />);
     await screen.findByRole("button", { name: "🔊 sala-1" });
@@ -1365,14 +1380,33 @@ describe("voz ao vivo", () => {
     expect(menu.getAttribute("aria-expanded")).toBe("false");
     await userEvent.click(menu);
     expect(screen.getByRole("button", { name: "Fechar menu", expanded: true })).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Fechar menu" })).toHaveLength(2); // o botão e o fundo escuro
-    await userEvent.click(screen.getAllByRole("button", { name: "Fechar menu" })[1]);
+    const drawer = screen.getByRole("dialog", { name: "Menu de servidores e canais" });
+    expect(document.activeElement).toBe(drawer);
+    await userEvent.tab();
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Fechar painel" }));
     expect(screen.getByRole("button", { name: "Abrir menu" })).toBeTruthy();
 
     await userEvent.click(screen.getByRole("button", { name: "Abrir menu" }));
     await userEvent.click(screen.getByRole("button", { name: "🔊 sala-1" }));
     expect(screen.getByRole("button", { name: "Abrir menu" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByRole("heading", { name: /sala-1/ })).toBeTruthy();
+  });
+
+  it("tablet: deixa o chat largo por padrão e abre os membros como painel modal", async () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
+    stubApi(base());
+    render(<App />);
+    await screen.findByRole("button", { name: "🔊 sala-1" });
+    expect(document.querySelector(".workspace")?.classList.contains("no-right")).toBe(true);
+    const triggers = await screen.findAllByRole("button", { name: "Mostrar membros" });
+    await userEvent.click(triggers[triggers.length - 1]);
+    const panel = screen.getByRole("dialog", { name: "Membros do servidor" });
+    expect(document.activeElement).toBe(panel);
+    await userEvent.tab();
+    expect(panel.contains(document.activeElement)).toBe(true);
+    await userEvent.click(screen.getByRole("button", { name: "Fechar membros" }));
+    expect(screen.queryByRole("dialog", { name: "Membros do servidor" })).toBeNull();
   });
 
   it("avisos sonoros da chamada: entrar, mutar, ensurdecer, câmera, tela e sair", async () => {
@@ -2374,7 +2408,7 @@ describe("perfil, fotos e visual", () => {
   it("mostra o nome de exibição e a foto; sem foto, a inicial; o status aparece na lista", async () => {
     stubApi(base());
     render(<App />);
-    const lista = await screen.findByRole("region", { name: "Membros" });
+    const lista = await openMembersPanel();
     expect(await within(lista).findByText("Ana Paula")).toBeTruthy(); // nome de exibição no lugar do usuário
     expect(within(lista).getByText("estudando")).toBeTruthy();
     const fotoAna = lista.querySelector('img.avatar[src="/api/profile/avatar/1?v=4"]');
@@ -2405,7 +2439,7 @@ describe("perfil, fotos e visual", () => {
   it("perfil novo de alguém chega ao vivo e troca o nome na lista", async () => {
     stubApi(base());
     render(<App />);
-    const lista = await screen.findByRole("region", { name: "Membros" });
+    const lista = await openMembersPanel();
     await within(lista).findByText("beto");
     act(() => ws().emit({ type: "profile.updated", userId: 2, profile: { displayName: "Bê", about: "", statusKind: "away", statusText: "já volto", avatarVersion: 1 } }));
     expect(await within(lista).findByText("Bê")).toBeTruthy();
@@ -3763,20 +3797,25 @@ describe("servidor flexível: categorias, canais privados, somente leitura e ape
   });
 
   it("meu apelido: salvar, aparecer no lugar do nome neste servidor (membros e mensagens) e não nas conversas diretas", async () => {
+    let betoNickname: string | undefined;
     const calls = stubApi({
       "GET /api/auth/me": () => ({ status: 200, body: { user: beto } }),
       "GET /api/servers": () => ({ status: 200, body: { servers: [{ id: 7, name: "Os Parças", ownerId: 1, channels: [{ id: 3, name: "geral", type: "text" }] }] } }),
       "GET /api/servers/7/members": () => ({
         status: 200,
-        body: { members: [{ id: 1, username: "ana", online: true, isOwner: true, nickname: "Chefa" }, { id: 2, username: "beto", online: true, isOwner: false }] },
+        body: { members: [{ id: 1, username: "ana", online: true, isOwner: true, nickname: "Chefa" }, { id: 2, username: "beto", online: true, isOwner: false, nickname: betoNickname }] },
       }),
       "GET /api/channels/3/messages": () => ({
         status: 200,
         body: { messages: [{ id: 1, channelId: 3, dmId: null, serverId: 7, content: "bom dia", createdAt: "2026-10-30T10:00:00Z", editedAt: null, author: { id: 1, username: "ana" } }] },
       }),
-      "PUT /api/servers/7/nickname": (b) => ({ status: 200, body: { nickname: (b as { nickname: string }).nickname.trim() || null } }),
+      "PUT /api/servers/7/nickname": (b) => {
+        betoNickname = (b as { nickname: string }).nickname.trim() || undefined;
+        return { status: 200, body: { nickname: betoNickname ?? null } };
+      },
     });
     render(<App />);
+    await openMembersPanel();
     expect(await screen.findByText("bom dia")).toBeTruthy();
     expect((await within(screen.getByRole("region", { name: "Membros" })).findAllByText("Chefa")).length).toBe(1);
     expect(within(screen.getByRole("list", { name: "Mensagens" })).getByText("Chefa")).toBeTruthy();
@@ -3789,6 +3828,7 @@ describe("servidor flexível: categorias, canais privados, somente leitura e ape
     expect(await painel.findByText("Apelido salvo.")).toBeTruthy();
     expect(calls.find((c) => c.key === "PUT /api/servers/7/nickname")?.body).toEqual({ nickname: "Betão" });
     await userEvent.click(painel.getByRole("button", { name: "Fechar" }));
+    await openMembersPanel();
     expect(within(screen.getByRole("region", { name: "Membros" })).getByText("Betão")).toBeTruthy();
 
     // outra pessoa troca o apelido: chega ao vivo

@@ -22,6 +22,8 @@
   --accent-text: color-mix(in srgb, var(--accent) 55%, white);
   --ok: #29c76f;
   --danger: #ff6b72;
+  --focus-ring: #ffffff;
+  --focus-halo: #07090e;
   --glass-rail: rgba(15, 18, 26, 0.66);
   --glass-panel: rgba(18, 21, 31, 0.58);
   --glass-stage: rgba(14, 17, 25, 0.66);
@@ -51,6 +53,8 @@
   --link: #0b63c5;
   --ok: #178a4a;
   --danger: #c92a35;
+  --focus-ring: #14243a;
+  --focus-halo: #ffffff;
   --accent-text: var(--accent);
   --glass-rail: rgba(255, 255, 255, 0.66);
   --glass-panel: rgba(255, 255, 255, 0.60);
@@ -118,7 +122,7 @@ button {
 }
 button:hover:not(:disabled) { background: var(--accent-hover); }
 button:disabled { opacity: 0.6; cursor: wait; }
-button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; box-shadow: 0 0 0 4px var(--focus-halo); }
 button.link { background: none; color: var(--link); font-weight: 400; padding: 4px; }
 button.link:hover:not(:disabled) { background: none; text-decoration: underline; }
 
@@ -595,6 +599,8 @@ button, input, select, textarea { font-family: inherit; }
 @media (max-width: 640px) {
   /* a conversa ocupa a tela toda; servidores e canais abrem num menu por cima (botão ☰) */
   .workspace { display: flex; flex-direction: column; height: 100dvh; }
+  .mobile-nav-modal { display: contents; }
+  .mobile-nav-modal[role="dialog"] { display: block; position: fixed; inset: 0; z-index: 39; pointer-events: none; }
   .mobile-bar { display: flex; align-items: center; gap: 10px; flex: none; padding: calc(6px + env(safe-area-inset-top)) 10px 6px; background: var(--surface); border-bottom: 1px solid var(--line); }
   .mobile-menu { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; flex: none; background: var(--field); color: var(--text); box-shadow: inset 0 0 0 1px var(--field-edge); }
   .mobile-title { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; text-align: left; }
@@ -617,8 +623,9 @@ button, input, select, textarea { font-family: inherit; }
   .workspace:not(.nav-open) .voice-bar .error { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 300px; }
 
   /* menu aberto: servidores e canais ocupam a altura toda */
-  .workspace.nav-open .rail { visibility: visible; }
+  .workspace.nav-open .rail { visibility: visible; z-index: 40; pointer-events: auto; }
   .workspace.nav-open .side { z-index: 40; top: 0; bottom: 0; left: 64px; right: auto; width: min(300px, calc(100vw - 64px - 32px)); max-width: none; background: var(--surface); border-right: 1px solid var(--line); overflow-y: auto; pointer-events: auto; padding-top: env(safe-area-inset-top); }
+  .nav-drawer-close { flex: none; }
   .workspace.nav-open .voice-bar { width: auto; margin: 8px; }
 
   /* áreas de toque confortáveis e letra que não faz o iPhone dar zoom */
@@ -871,6 +878,7 @@ body {
 .workspace.no-right {
   grid-template-columns: 68px 264px minmax(0, 1fr);
 }
+.mobile-nav-modal { display: contents; }
 
 .rail, .side, .content, .right-panel {
   border-radius: 22px;
@@ -1182,8 +1190,9 @@ button.channel.active {
   padding: 8px 10px;
 }
 .composer input:not([type="file"]):focus-visible {
-  outline: none;
-  box-shadow: none;
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px var(--focus-halo);
 }
 .composer .icon-btn, .composer .audio-recorder > .mic-button {
   background: transparent;
@@ -1242,12 +1251,15 @@ button.channel.active {
 .right-panel .member:hover {
   background: var(--hover);
 }
+.panel-drawer-close { align-self: flex-end; margin-bottom: 6px; }
 
 /* Responsividade tablet / notebook estreito */
 @media (max-width: 1080px) and (min-width: 641px) {
-  .workspace {
-    grid-template-columns: 64px 236px minmax(0, 1fr) 220px;
-  }
+  .workspace,
+  .workspace.no-right { grid-template-columns: 64px minmax(180px, 236px) minmax(0, 1fr); }
+  .right-panel { position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(286px, calc(100vw - 64px)); z-index: 40; border-radius: 22px; background: var(--glass-elevated); }
+  .drawer-backdrop.mobile-only { display: block; }
+  .panel-drawer-close { align-self: flex-end; }
   .stage-header .search-form { width: 140px; }
   .stage-divider, .stage-header .channel-topic { display: none; }
 }

@@ -21,6 +21,22 @@ import { useServerAccess } from "./access";
 import { CallBanner, useCalls } from "./Calls";
 import { useIdleLeave } from "./idleLeave";
 import { VideoGrid, VoiceBar, VoiceHandoff, VoiceParticipants, VoicePanel, useVoice, useVoiceCall } from "./VoiceChannel";
+import { useDialog } from "./useDialog";
+
+function useMediaQuery(query: string) {
+  const maxWidth = Number(query.match(/max-width:\s*(\d+)px/)?.[1]);
+  const matchesQuery = () => typeof window !== "undefined" && Number.isFinite(maxWidth) && window.innerWidth <= maxWidth;
+  const [matches, setMatches] = useState(matchesQuery);
+  useEffect(() => {
+    const update = () => setMatches(matchesQuery());
+    update();
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("resize", update);
+    };
+  }, [query]);
+  return matches;
+}
 
 export interface Channel {
   id: number;
@@ -173,7 +189,9 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
   const { subscribe } = useSocket();
   const notify = useNotify();
   const { appearance, update: updateAppearance } = useAppearance();
-  const [membersOpen, setMembersOpen] = useState(() => typeof window === "undefined" || window.innerWidth > 900);
+  const [membersOpen, setMembersOpen] = useState(() => typeof window !== "undefined" && window.innerWidth > 1080);
+  const isSmallScreen = useMediaQuery("(max-width: 640px)");
+  const isCompactLayout = useMediaQuery("(max-width: 1080px)");
   const isLightTheme =
     appearance.theme === "light" ||
     (appearance.theme === "auto" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: light)").matches);
@@ -370,13 +388,22 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
   const [handoffDismissed, setHandoffDismissed] = useState<number | null>(null);
   /** No celular servidores e canais ficam num menu que abre por cima; a conversa ocupa a tela toda. */
   const [navOpen, setNavOpen] = useState(false);
+  useEffect(() => {
+    if (!isSmallScreen) setNavOpen(false);
+  }, [isSmallScreen]);
+  useEffect(() => {
+    if (isCompactLayout) setMembersOpen(false);
+  }, [isCompactLayout]);
   const calls = useCalls(user?.id, user?.statusKind === "dnd");
   const pickedChannel = channelId;
   const pickedDm = `${dmState.selectedId}:${dmState.picks}`; // tocar de novo na DM aberta também fecha o menu
   useEffect(() => setNavOpen(false), [pickedChannel, pickedDm]);
   const modalOpen = settingsOpen || accountOpen || editingChannelId !== null || switcherOpen;
   useEffect(() => {
-    if (modalOpen) setNavOpen(false);
+    if (modalOpen) {
+      setNavOpen(false);
+      setMembersOpen(false);
+    }
   }, [modalOpen]);
   // Chamada na DM atendida tem prioridade; senão, a sala de voz em que estou
   const callTarget =
@@ -527,13 +554,15 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
   );
 
   const hasRightPanel = !inDms && !!selected && !showCreate && !!user && membersOpen;
+  const navDialog = useDialog(() => setNavOpen(false), navOpen && isSmallScreen);
+  const membersDialog = useDialog(() => setMembersOpen(false), hasRightPanel && isCompactLayout);
 
   return (
     <ServerScope.Provider value={inDms ? null : selected?.id ?? null}>
     <div className={`workspace${navOpen ? " nav-open" : ""}${hasRightPanel ? "" : " no-right"}${hasRightPanel ? " members-open" : ""}`}>
       <CallBanner calls={calls} />
       <header className="mobile-bar">
-        <button type="button" className="mobile-menu" aria-label={navOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={navOpen} onClick={() => setNavOpen((v) => !v)}>
+        <button type="button" className="mobile-menu" aria-label={navOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={navOpen} onClick={() => { setMembersOpen(false); setNavOpen((v) => !v); }}>
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
         </button>
         <div className="mobile-title">
@@ -546,14 +575,19 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
             className="mobile-menu mobile-members-btn"
             aria-label={membersOpen ? "Ocultar membros" : "Mostrar membros"}
             aria-pressed={membersOpen}
-            onClick={() => setMembersOpen((v) => !v)}
+            onClick={() => { setNavOpen(false); setMembersOpen((v) => !v); }}
           >
             <Icon name="users" size={20} />
           </button>
         )}
       </header>
-      {navOpen && <button type="button" className="drawer-backdrop" aria-label="Fechar menu" onClick={() => setNavOpen(false)} />}
-      {hasRightPanel && <button type="button" className="drawer-backdrop mobile-only" aria-label="Fechar membros" onClick={() => setMembersOpen(false)} />}
+      {navOpen && <button type="button" className="drawer-backdrop" aria-hidden="true" tabIndex={-1} onClick={() => setNavOpen(false)} />}
+      {hasRightPanel && isCompactLayout && <button type="button" className="drawer-backdrop mobile-only" aria-hidden="true" tabIndex={-1} onClick={() => setMembersOpen(false)} />}
+      <div
+        className="mobile-nav-modal"
+        {...(navOpen && isSmallScreen ? { role: "dialog", "aria-modal": true, "aria-label": "Menu de servidores e canais" } : {})}
+        {...navDialog}
+      >
       <nav className="rail" aria-label="Servidores">
         <button
           type="button"
@@ -599,6 +633,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
       <aside className="side">
         <div className="side-head-bar">
           <header className="side-head">{inDms ? "Mensagens diretas" : selected && !showCreate ? selected.name : "Concord Hub"}</header>
+          {navOpen && isSmallScreen && <button type="button" className="small secondary mobile-only nav-drawer-close" onClick={() => setNavOpen(false)}>Fechar painel</button>}
           {selected && !showCreate && (
             <div className="side-head-actions">
               {access.can("invite") && (
@@ -709,6 +744,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
           <button type="button" className="icon-pill logout-button" aria-label="Sair" title="Sair da conta" onClick={() => void logout()}><Icon name="logout" size={17} /></button>
         </footer>
       </aside>
+      </div>
 
       <section className="content">
         <AccountNotices onOpenAccount={() => setAccountOpen(true)} />
@@ -795,12 +831,19 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
             canModerate={access.can("manage_messages")}
             readOnly={!!channel.readOnly && !access.can("manage_channels")}
             membersOpen={membersOpen}
-            onToggleMembers={() => setMembersOpen((v) => !v)}
+            onToggleMembers={() => { setNavOpen(false); setMembersOpen((v) => !v); }}
           />
         )}
       </section>
       {hasRightPanel && selected && user && (
-        <aside className="right-panel" aria-label="Painel de membros">
+        <aside
+          className="right-panel"
+          role={isCompactLayout ? "dialog" : undefined}
+          aria-modal={isCompactLayout ? true : undefined}
+          aria-label={isCompactLayout ? "Membros do servidor" : "Painel de membros"}
+          {...membersDialog}
+        >
+          {isCompactLayout && <button type="button" className="small secondary panel-drawer-close" onClick={() => setMembersOpen(false)}>Fechar membros</button>}
           <MemberList key={selected.id} serverId={selected.id} currentUserId={user.id} onMessage={(id) => void openDm(id)} />
         </aside>
       )}

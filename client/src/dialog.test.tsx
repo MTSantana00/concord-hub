@@ -56,6 +56,14 @@ describe("useDialog: teclado nas janelas", () => {
     expect(document.activeElement).toBe(abrir);
   });
 
+  it("traz de volta o foco que um script tentar mover para fora de um modal", async () => {
+    render(<Demo />);
+    await userEvent.click(screen.getByRole("button", { name: "Abrir" }));
+    const fechar = screen.getByRole("button", { name: "Fechar" });
+    screen.getByRole("button", { name: "Fora da janela" }).focus();
+    expect(document.activeElement).toBe(fechar);
+  });
+
   it("Minha conta fecha com Esc", async () => {
     vi.stubGlobal(
       "fetch",
