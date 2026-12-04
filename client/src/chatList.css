@@ -1,0 +1,75 @@
+/* Lista de mensagens: separador por dia, "Novas", mensagens agrupadas e o botão de novas mensagens.
+   Fica num arquivo próprio para não misturar com o tema (styles.css). */
+
+.day-divider,
+.unread-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 2px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted-2, var(--muted));
+}
+.day-divider::before,
+.day-divider::after,
+.unread-divider::before {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line-2, var(--line));
+}
+.unread-divider { color: var(--danger); }
+.unread-divider::before { background: var(--danger); }
+.unread-divider span {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Continuação do grupo: sem foto, nome e hora; a hora e as ações aparecem ao passar o mouse */
+.messages > .message.cont { margin-top: -9px; }
+.message.cont .message-head {
+  position: absolute;
+  top: 2px;
+  right: 8px;
+  gap: 6px;
+}
+.message.cont .message-head time { opacity: 0; }
+.message.cont:hover .message-head time,
+.message.cont:focus-within .message-head time { opacity: 1; }
+.message.cont .message-head .edited,
+.message.cont .message-head .pinned-mark { order: -1; }
+
+/* Novas mensagens chegaram enquanto a pessoa lia mais acima */
+.jump-new-wrap {
+  position: sticky;
+  bottom: 4px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  margin-top: -4px;
+}
+.jump-new {
+  pointer-events: auto;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 0.8rem;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+@media (max-width: 640px) {
+  /* no celular a linha da cabeça volta para o fluxo: as ações aparecem ao tocar, abaixo do texto anterior */
+  .messages > .message.cont { margin-top: -8px; }
+  .message.cont .message-head { position: static; }
+  .message.cont .message-head time { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .jump-new { transition: transform 0.15s ease; }
+  .jump-new:hover { transform: translateY(-1px); }
+}

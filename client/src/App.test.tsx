@@ -4475,3 +4475,111 @@ describe("LGPD: transferir posse, apagar servidor, excluir conta de dono e convi
     expect(await screen.findByText("Vale para 1 pessoa, por 7 dias.")).toBeTruthy();
   });
 });
+
+describe("lista de mensagens: grupos, dias, 'Novas' e mensagens novas sem puxar a rolagem (cliente)", () => {
+  const servidor = { id: 7, name: "Os Parças", ownerId: 1, channels: [{ id: 3, name: "geral", type: "text" }] };
+  const agora = new Date();
+  const hoje = (h: number, mi: number) => new Date(agora.getFullYear(), agora.getMonth(), agora.getDate(), h, mi).toISOString();
+  const ontem = (h: number, mi: number) => new Date(agora.getFullYear(), agora.getMonth(), agora.getDate() - 1, h, mi).toISOString();
+  const beto = { id: 2, username: "beto" };
+  const m = (id: number, content: string, createdAt: string, author = beto) => ({ id, channelId: 3, serverId: 7, content, createdAt, author });
+  const base = (messages: object[], extra: Record<string, Handler> = {}) => ({
+    "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }),
+    "GET /api/servers": () => ({ status: 200, body: { servers: [servidor] } }),
+    "GET /api/channels/3/messages": () => ({ status: 200, body: { messages, hasMore: false } }),
+    ...extra,
+  });
+  const item = (texto: string) => screen.getByText(texto).closest("li") as HTMLElement;
+
+  it("mensagens seguidas da mesma pessoa ficam agrupadas, com separador de dia; o nome continua para leitor de tela", async () => {
+    stubApi(
+      base([
+        m(1, "msg de ontem", ontem(20, 0)),
+        m(2, "primeira de hoje", hoje(0, 1)),
+        m(3, "logo depois", hoje(0, 3)),
+        m(4, "eu respondo", hoje(0, 4), ana),
+        m(5, "bem mais tarde", hoje(0, 30)),
+      ]),
+    );
+    render(<App />);
+    await screen.findByText("bem mais tarde");
+    const separadores = screen.getAllByRole("separator").map((s) => s.getAttribute("aria-label"));
+    expect(separadores).toEqual(["Ontem", "Hoje"]);
+    expect(item("primeira de hoje").classList.contains("cont")).toBe(false); // outro dia: recomeça
+    expect(item("logo depois").classList.contains("cont")).toBe(true);
+    expect(within(item("logo depois")).queryByRole("img")).toBeNull();
+    expect(within(item("logo depois")).getByText("beto").closest(".sr-only")).toBeTruthy();
+    expect(item("eu respondo").classList.contains("cont")).toBe(false); // outra pessoa
+    expect(item("bem mais tarde").classList.contains("cont")).toBe(false); // passou do intervalo
+    // a hora mostra a data completa ao passar o mouse
+    expect(item("logo depois").querySelector("time")?.getAttribute("title")).toMatch(/\d{4}/);
+  });
+
+  it("ao abrir com não lidas, mostra a linha 'Novas' antes da primeira não lida", async () => {
+    stubApi(
+      base([m(1, "lida antes", hoje(9, 0)), m(2, "minha", hoje(9, 1), ana), m(3, "nova 1", hoje(9, 2)), m(4, "nova 2", hoje(9, 3))], {
+        "GET /api/unread": () => ({ status: 200, body: { channels: { 3: { unread: 2, mentions: 0 } }, dms: {}, mutes: { channels: [], servers: [], dms: [] } } }),
+      }),
+    );
+    render(<App />);
+    const linha = await screen.findByRole("separator", { name: "Novas mensagens" });
+    expect((linha.nextElementSibling as HTMLElement).textContent).toContain("nova 1");
+    expect(item("nova 1").classList.contains("cont")).toBe(false); // depois da linha, foto e nome de novo
+  });
+
+  it("lendo mais acima: mensagem nova não puxa a rolagem; aparece o botão e ele desce até o fim", async () => {
+    stubApi(base([m(1, "antiga", hoje(9, 0))]));
+    render(<App />);
+    await screen.findByText("antiga");
+    const lista = screen.getByRole("list", { name: "Mensagens" });
+    Object.defineProperty(lista, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(lista, "clientHeight", { configurable: true, value: 400 });
+    lista.scrollTop = 500; // longe do fim
+    fireEvent.scroll(lista);
+
+    act(() => FakeWebSocket.instances[0].emit({ type: "message.created", message: m(2, "chegou agora", hoje(9, 5)) }));
+    expect(await screen.findByText("chegou agora")).toBeTruthy();
+    expect(lista.scrollTop).toBe(500); // não puxou
+    const botao = screen.getByRole("button", { name: "1 mensagem nova ↓" });
+    act(() => FakeWebSocket.instances[0].emit({ type: "message.created", message: m(3, "e mais uma", hoje(9, 6)) }));
+    expect(await screen.findByRole("button", { name: "2 mensagens novas ↓" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "2 mensagens novas ↓" }));
+    expect(lista.scrollTop).toBe(2000);
+    expect(screen.queryByRole("button", { name: /mensagens? novas? ↓/ })).toBeNull();
+    expect(botao.isConnected).toBe(false);
+  });
+
+  it("no fim da lista: mensagem nova desce sozinha, sem botão", async () => {
+    stubApi(base([m(1, "antiga", hoje(9, 0))]));
+    render(<App />);
+    await screen.findByText("antiga");
+    const lista = screen.getByRole("list", { name: "Mensagens" });
+    Object.defineProperty(lista, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(lista, "clientHeight", { configurable: true, value: 400 });
+    lista.scrollTop = 1590; // a menos de 80 px do fim
+    fireEvent.scroll(lista);
+    act(() => FakeWebSocket.instances[0].emit({ type: "message.created", message: m(2, "chegou agora", hoje(9, 5)) }));
+    await screen.findByText("chegou agora");
+    expect(lista.scrollTop).toBe(2000);
+    expect(screen.queryByRole("button", { name: /nova/ })).toBeNull();
+  });
+
+  it("rolou até o topo: carrega as mensagens anteriores sozinho", async () => {
+    const calls = stubApi(
+      base([m(5, "recente", hoje(9, 0))], {
+        "GET /api/channels/3/messages": () => ({ status: 200, body: { messages: [m(5, "recente", hoje(9, 0))], hasMore: true } }),
+        "GET /api/channels/3/messages?before=5": () => ({ status: 200, body: { messages: [m(4, "mais antiga", hoje(8, 0))], hasMore: false } }),
+      }),
+    );
+    render(<App />);
+    await screen.findByText("recente");
+    const lista = screen.getByRole("list", { name: "Mensagens" });
+    Object.defineProperty(lista, "scrollHeight", { configurable: true, value: 2000 });
+    Object.defineProperty(lista, "clientHeight", { configurable: true, value: 400 });
+    lista.scrollTop = 10;
+    fireEvent.scroll(lista);
+    expect(await screen.findByText("mais antiga")).toBeTruthy();
+    expect(calls.filter((c) => c.key === "GET /api/channels/3/messages?before=5")).toHaveLength(1);
+  });
+});

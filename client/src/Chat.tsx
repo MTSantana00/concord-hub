@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useContext, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import { api, uploadAudio, uploadFile } from "./api";
 import { AudioPlayer } from "./AudioPlayer";
 import { AudioRecorder } from "./AudioRecorder";
@@ -7,7 +7,9 @@ import { EMOJIS } from "./emojis";
 import { Icon } from "./Icon";
 import { LinkPreview } from "./LinkPreview";
 import { PollCard, PollForm } from "./Poll";
-import { mentionsUser } from "./Notifications";
+import { mentionsUser, useNotify } from "./Notifications";
+import { dayKey, dayLabel, fullDateTime, startsGroup } from "./messageGroups";
+import "./chatList.css";
 import { applyMention, filterMembers, mentionQuery } from "./mentions";
 import { Avatar, ServerScope, UserName, useNameOf, useProfiles } from "./profiles";
 import { RichText, extractLinks } from "./RichText";
@@ -136,6 +138,15 @@ export function Chat({
   messagesRef.current = messages;
   const keepFromBottom = useRef<number | null>(null); // distância até o fim, ao carregar mensagens antigas
   const lastSeenId = useRef<number | null>(null);
+  /** A pessoa está no fim da lista (ou perto)? Só então a lista desce sozinha quando chega mensagem. */
+  const atBottom = useRef(true);
+  /** Mensagens que chegaram enquanto a pessoa lia mais acima (mostra o botão para descer). */
+  const [newBelow, setNewBelow] = useState(0);
+  /** Quantas não lidas havia ao abrir a conversa, e em qual mensagem fica a linha "Novas". */
+  const notify = useNotify();
+  const unreadAtOpen = useRef(notify.count(kind === "dm" ? "dm" : "channel", channel.id).unread);
+  const [unreadMarkId, setUnreadMarkId] = useState<number | null>(null);
+  const markDone = useRef(false);
   const typingTimers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
   const lastTypingSent = useRef(0);
 
@@ -231,6 +242,23 @@ export function Chat({
   );
 
   // Rolagem: vai para o fim quando chega mensagem nova; ao carregar antigas, mantém o que o usuário lia
+  // Ao abrir: a linha "Novas" fica antes da mais antiga das não lidas (contando só mensagens dos outros)
+  useEffect(() => {
+    if (markDone.current || !loaded || messages.length === 0) return;
+    markDone.current = true;
+    let left = unreadAtOpen.current;
+    if (left <= 0) return;
+    let mark: number | null = null;
+    for (let i = messages.length - 1; i >= 0 && left > 0; i--) {
+      if (messages[i].author.id === user?.id) continue;
+      mark = messages[i].id;
+      left--;
+    }
+    if (mark !== null) setUnreadMarkId(mark);
+  }, [loaded, messages, user?.id]);
+
+  // Rolagem: desce sozinha quando chega mensagem nova, se a pessoa já estava no fim (ou a mensagem é dela);
+  // se ela lia mais acima, não puxa: mostra "N novas mensagens". Ao carregar antigas, mantém o que ela lia.
   const lastId = messages.length > 0 ? messages[messages.length - 1].id : null;
   useEffect(() => {
     const el = listRef.current;
@@ -239,10 +267,54 @@ export function Chat({
       el.scrollTop = el.scrollHeight - keepFromBottom.current;
       keepFromBottom.current = null;
     } else if (lastId !== lastSeenId.current) {
-      el.scrollTop = el.scrollHeight;
+      const before = lastSeenId.current;
+      const fresh = before === null ? [] : messages.filter((m) => m.id > before);
+      const mineLast = messages.length > 0 && messages[messages.length - 1].author.id === user?.id;
+      if (before === null || atBottom.current || mineLast) {
+        el.scrollTop = el.scrollHeight;
+        setNewBelow(0);
+      } else {
+        setNewBelow((n) => n + fresh.filter((m) => m.author.id !== user?.id).length);
+      }
     }
     lastSeenId.current = lastId;
-  }, [messages, lastId]);
+  }, [messages, lastId, user?.id]);
+
+  // Linha "Novas" acima da tela ao abrir: rola até ela, para a pessoa ler a partir dali
+  useEffect(() => {
+    const el = listRef.current;
+    const mark = unreadMarkId === null ? null : document.getElementById(`msg-${unreadMarkId}`);
+    if (!el || !mark) return;
+    const above = mark.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    if (above < 0) el.scrollTop += above - 48;
+  }, [unreadMarkId]);
+
+  // A lista mudou de tamanho (teclado do celular abriu, girou a tela, janela redimensionada): quem estava no fim continua no fim
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  function onListScroll() {
+    const el = listRef.current;
+    if (!el) return;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    if (atBottom.current) setNewBelow(0);
+    // chegou ao topo: carrega as anteriores sozinho (o botão continua lá para quem preferir)
+    if (el.scrollTop < 40 && hasMore && !loadingMore && el.scrollHeight > el.clientHeight) void loadOlder();
+  }
+
+  function scrollToEnd() {
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+    atBottom.current = true;
+    setNewBelow(0);
+  }
 
   // Esc fecha a imagem ampliada
   useEffect(() => {
@@ -562,7 +634,7 @@ export function Chat({
           </ul>
         </section>
       )}
-      <ol className="messages" ref={listRef} aria-label="Mensagens">
+      <ol className="messages" ref={listRef} aria-label="Mensagens" onScroll={onListScroll}>
         {hasMore && (
           <li className="load-older">
             <button type="button" className="link" onClick={() => void loadOlder()} disabled={loadingMore}>
@@ -570,13 +642,29 @@ export function Chat({
             </button>
           </li>
         )}
-        {messages.map((m) => {
+        {messages.map((m, i) => {
           const mine = m.author.id === user?.id;
           const isEditing = editing?.id === m.id;
           const firstLink = !isEditing && m.content ? extractLinks(m.content)[0] : undefined;
           const reactions = m.reactions ?? [];
+          const prev = i > 0 ? messages[i - 1] : undefined;
+          const newDay = !prev || dayKey(prev.createdAt) !== dayKey(m.createdAt);
+          const unreadMark = m.id === unreadMarkId;
+          // depois de um separador o grupo recomeça (foto e nome de novo)
+          const head = newDay || unreadMark || startsGroup(prev, m);
           return (
-            <li key={m.id} id={`msg-${m.id}`} tabIndex={-1} className={`message${!mine && user && m.content && mentionsUser(m.content, user.username) ? " mention-me" : ""}`}>
+            <Fragment key={m.id}>
+            {newDay && (
+              <li className="day-divider" role="separator" aria-label={dayLabel(m.createdAt)}>
+                <span>{dayLabel(m.createdAt)}</span>
+              </li>
+            )}
+            {unreadMark && (
+              <li className="unread-divider" role="separator" aria-label="Novas mensagens">
+                <span>Novas</span>
+              </li>
+            )}
+            <li id={`msg-${m.id}`} tabIndex={-1} className={`message${head ? "" : " cont"}${!mine && user && m.content && mentionsUser(m.content, user.username) ? " mention-me" : ""}`}>
               {m.replyTo && (
                 <button type="button" className="reply-quote" onClick={() => jumpTo(m.replyTo!.id)} aria-label="Ir para a mensagem respondida">
                   {m.replyTo.deleted || !m.replyTo.author ? (
@@ -589,9 +677,15 @@ export function Chat({
                 </button>
               )}
               <div className="message-head">
-                <Avatar id={m.author.id} username={m.author.username} size={24} />
-                <strong><UserName id={m.author.id} username={m.author.username} /></strong>
-                <time dateTime={m.createdAt}>{formatTime(m.createdAt)}</time>
+                {head ? (
+                  <>
+                    <Avatar id={m.author.id} username={m.author.username} size={24} />
+                    <strong><UserName id={m.author.id} username={m.author.username} /></strong>
+                  </>
+                ) : (
+                  <span className="sr-only"><UserName id={m.author.id} username={m.author.username} /></span>
+                )}
+                <time dateTime={m.createdAt} title={fullDateTime(m.createdAt)}>{formatTime(m.createdAt)}</time>
                 {m.editedAt && <span className="edited">(editada)</span>}
                 {m.pinned && <span className="pinned-mark" title="Mensagem fixada">📌 Fixada</span>}
                 {!isEditing && confirmingId !== m.id && (
@@ -710,8 +804,16 @@ export function Chat({
                 </div>
               )}
             </li>
+            </Fragment>
           );
         })}
+        {newBelow > 0 && (
+          <li className="jump-new-wrap">
+            <button type="button" className="small jump-new" onClick={scrollToEnd}>
+              {newBelow === 1 ? "1 mensagem nova" : `${newBelow} mensagens novas`} ↓
+            </button>
+          </li>
+        )}
         {loaded && !loadError && messages.length === 0 && !hasMore && (
           <li className="muted empty">
             {isDm ? `Esta é a sua conversa com ${title}. Diga oi!` : `Este é o começo de ${title}. Mande a primeira mensagem!`}
