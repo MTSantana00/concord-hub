@@ -3,6 +3,7 @@
 # Rode NA VM:  bash ~/concord/definir-login-externo.sh
 # Os valores são digitados com o campo oculto: não ficam no histórico do terminal nem passam pelo chat.
 set -euo pipefail
+umask 077
 
 ENV_FILE="${ENV_FILE:-$HOME/concord/concord.env}"
 URL_PADRAO="https://concord-hub.duckdns.org"

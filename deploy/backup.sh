@@ -2,6 +2,7 @@
 # Backup do banco e dos áudios. Uso:  deploy/backup.sh [pasta-de-destino]
 # O banco é copiado com o próprio SQLite (seguro com o app rodando), os áudios com tar.
 set -euo pipefail
+umask 077
 
 DEST="${1:-$HOME/backups}"
 DATA_DIR="${DATA_DIR:-/var/lib/concord}"
@@ -16,7 +17,7 @@ db.exec("VACUUM INTO \x27" + process.argv[2].replace(/\x27/g, "") + "\x27");
 
 tar -czf "$DEST/audio-$STAMP.tar.gz" -C "$DATA_DIR" audio images 2>/dev/null || true
 
-# guarda só os 14 backups mais recentes de cada tipo
-ls -1t "$DEST"/concord-*.db 2>/dev/null | tail -n +15 | xargs -r rm --
-ls -1t "$DEST"/audio-*.tar.gz 2>/dev/null | tail -n +15 | xargs -r rm --
+# Restringe permissões e remove cópias com mais de 14 dias.
+chmod 600 "$DEST/concord-$STAMP.db" "$DEST/audio-$STAMP.tar.gz" 2>/dev/null || true
+find "$DEST" -maxdepth 1 -type f \( -name 'concord-*.db' -o -name 'audio-*.tar.gz' \) -mmin +20160 -delete
 echo "Backup em $DEST (concord-$STAMP.db e audio-$STAMP.tar.gz)"

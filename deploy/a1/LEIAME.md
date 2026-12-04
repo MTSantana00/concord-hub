@@ -29,9 +29,9 @@ O Concord usa este servidor como **principal**. Se ele cair, as salas novas nasc
    scp -i ~/.ssh/chave_oracle -r deploy/a1 ubuntu@IP_DA_A1:~/a1
    ssh -i ~/.ssh/chave_oracle ubuntu@IP_DA_A1 "bash ~/a1/instalar.sh concord-voz.duckdns.org IP_DA_A1"
    ```
-   O script mostra **uma vez** a chave e o segredo novos. Anote os três valores `MEDIA_PRIMARY_*` na hora (num gerenciador de senhas, não no chat nem no repositório).
+   O script não exibe o segredo. Grava os valores `MEDIA_PRIMARY_*` em `/etc/livekit/concord-client.env` com permissão 600; use esse arquivo pelo canal seguro de administração para configurar o Concord.
 4. **Testar isolado, antes de ligar no Concord:** `curl -s https://concord-voz.duckdns.org/` deve responder `OK`.
-5. **Ligar no Concord** (na VM atual): ponha as três `MEDIA_PRIMARY_*` em `~/concord/concord.env` (permissão 600) e rode `cd ~/concord && sudo docker compose up -d`.
+5. **Ligar no Concord** (na VM atual): copie os valores do arquivo seguro para `~/concord/concord.env` (permissão 600) e rode `cd ~/concord && sudo docker compose up -d`.
 
 ## Como testar a voz de verdade
 Duas abas do navegador e **um celular em rede de dados móveis** (não no mesmo Wi-Fi), todos na mesma sala: fale, ligue a câmera, compartilhe a tela em 1080p. Se o celular não ouvir ou não conectar, o problema quase sempre é uma porta (UDP 7882 ou 3478) liberada só no Ubuntu e não na lista de segurança do console.

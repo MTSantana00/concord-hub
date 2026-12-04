@@ -5,6 +5,7 @@
 # Pode rodar de novo sem estragar nada (idempotente): não troca as chaves se elas já existem.
 # Tudo grátis: LiveKit e Caddy são software livre; nada aqui cria recurso pago.
 set -euo pipefail
+umask 077
 
 LIVEKIT_VERSION="1.13.11"   # a mesma versão do README principal
 DOMINIO="${1:-}"
@@ -51,6 +52,15 @@ id livekit >/dev/null 2>&1 || sudo useradd --system --no-create-home --shell /us
 
 echo "==> 3/5  Chaves (novas só na primeira vez)"
 sudo mkdir -p /etc/livekit
+grava_config_cliente() {
+  local url="wss://$DOMINIO"
+  sudo install -m 600 -o root -g root /dev/null /etc/livekit/concord-client.env.tmp
+  printf 'MEDIA_PRIMARY_URL=%s\nMEDIA_PRIMARY_KEY=%s\nMEDIA_PRIMARY_SECRET=%s\n' \
+    "$url" "$CHAVE" "$SEGREDO" | sudo tee /etc/livekit/concord-client.env.tmp >/dev/null
+  sudo chmod 600 /etc/livekit/concord-client.env.tmp
+  sudo chown root:root /etc/livekit/concord-client.env.tmp
+  sudo mv /etc/livekit/concord-client.env.tmp /etc/livekit/concord-client.env
+}
 if [ ! -f /etc/livekit/livekit.env ]; then
   CHAVE="API$(openssl rand -hex 6)"
   SEGREDO="$(openssl rand -base64 36 | tr -d '/+=\n' | cut -c1-40)"
@@ -59,13 +69,17 @@ if [ ! -f /etc/livekit/livekit.env ]; then
   printf 'LIVEKIT_KEYS=%s: %s\n' "$CHAVE" "$SEGREDO" | sudo tee /etc/livekit/livekit.env >/dev/null
   sudo chmod 600 /etc/livekit/livekit.env
   sudo chown root:root /etc/livekit/livekit.env
-  echo "    ===== ANOTE AGORA (o segredo só aparece desta vez) ====="
-  echo "    MEDIA_PRIMARY_URL=wss://$DOMINIO"
-  echo "    MEDIA_PRIMARY_KEY=$CHAVE"
-  echo "    MEDIA_PRIMARY_SECRET=$SEGREDO"
-  echo "    ========================================================"
+  grava_config_cliente
+  echo "    Credenciais do Concord salvas em /etc/livekit/concord-client.env (permissão 600); segredo não exibido."
 else
-  echo "    Já existem em /etc/livekit/livekit.env (não troquei). Chave de API: $(sudo cut -d= -f2 /etc/livekit/livekit.env | cut -d: -f1)"
+  VALORES="$(sudo sed -n 's/^LIVEKIT_KEYS=//p' /etc/livekit/livekit.env | head -n 1)"
+  [ -n "$VALORES" ] || { echo "ERRO: não encontrei LIVEKIT_KEYS em /etc/livekit/livekit.env."; exit 1; }
+  CHAVE="${VALORES%%:*}"
+  SEGREDO="${VALORES#*:}"
+  SEGREDO="${SEGREDO# }"
+  [ -n "$CHAVE" ] && [ -n "$SEGREDO" ] || { echo "ERRO: credenciais LiveKit inválidas."; exit 1; }
+  grava_config_cliente
+  echo "    Chaves existentes mantidas; credenciais do Concord gravadas em /etc/livekit/concord-client.env (permissão 600)."
 fi
 
 echo "==> 4/5  Caddy (HTTPS automático de $DOMINIO)"
