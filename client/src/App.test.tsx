@@ -1393,8 +1393,8 @@ describe("voz ao vivo", () => {
     expect(screen.getByRole("heading", { name: /sala-1/ })).toBeTruthy();
   });
 
-  it("tablet: deixa o chat largo por padrão e abre os membros como painel modal", async () => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 900 });
+  it.each([641, 900, 1080])("tablet (%i px): deixa o chat largo por padrão e abre os membros como painel modal", async (width) => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
     stubApi(base());
     render(<App />);
     await screen.findByRole("button", { name: "🔊 sala-1" });
@@ -1402,6 +1402,7 @@ describe("voz ao vivo", () => {
     const triggers = await screen.findAllByRole("button", { name: "Mostrar membros" });
     await userEvent.click(triggers[triggers.length - 1]);
     const panel = screen.getByRole("dialog", { name: "Membros do servidor" });
+    expect(document.querySelector(".drawer-backdrop.mobile-only")).toBeTruthy();
     expect(document.activeElement).toBe(panel);
     await userEvent.tab();
     expect(panel.contains(document.activeElement)).toBe(true);

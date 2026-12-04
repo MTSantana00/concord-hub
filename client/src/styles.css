@@ -1258,7 +1258,8 @@ button.channel.active {
   .workspace,
   .workspace.no-right { grid-template-columns: 64px minmax(180px, 236px) minmax(0, 1fr); }
   .right-panel { position: fixed; top: 12px; right: 12px; bottom: 12px; width: min(286px, calc(100vw - 64px)); z-index: 40; border-radius: 22px; background: var(--glass-elevated); }
-  .drawer-backdrop.mobile-only { display: block; }
+  /* O overlay deve cobrir o grid sem se tornar uma faixa/coluna adicional. */
+  .drawer-backdrop.mobile-only { display: block; position: fixed; inset: 0; z-index: 35; }
   .panel-drawer-close { align-self: flex-end; }
   .stage-header .search-form { width: 140px; }
   .stage-divider, .stage-header .channel-topic { display: none; }
