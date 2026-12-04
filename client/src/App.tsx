@@ -57,16 +57,17 @@ function Shell() {
   if (user.mustChangePassword) return <ForcePasswordChange />;
   if (user.emailPending) return <VerifyEmailGate user={user} />;
   if (onboarding) return <NotifyOnboarding user={user} />; // conta recém-criada: pergunta das notificações
-  // Convite válido de um servidor em que a pessoa ainda não está: pergunta antes. Já é membro, convite usado
-  // (inclusive por ela, no cadastro), inválido ou sem resposta: segue como antes (o Workspace tenta entrar e mostra o erro).
+  // Convite válido de um servidor em que a pessoa ainda não está, ou prévia sem resposta (sem rede, limite de consultas,
+  // erro): pergunta antes. Já é membro, convite usado (inclusive por ela, no cadastro) ou inválido: segue como antes
+  // (o Workspace tenta entrar, o que não faz nada de novo, e mostra o erro).
   if (inviteCode && inviteDecision === null && inviteCheck) {
     if (inviteCheck.kind === "loading") return <main className="center"><p className="muted">Carregando o convite...</p></main>;
-    if (inviteCheck.kind === "valid" && !inviteCheck.info.alreadyMember) {
+    if ((inviteCheck.kind === "valid" && !inviteCheck.info.alreadyMember) || inviteCheck.kind === "unknown") {
       return (
         <main className="center">
           <div className="stack">
             <InviteAccept
-              info={inviteCheck.info}
+              info={inviteCheck.kind === "valid" ? inviteCheck.info : null}
               onAccept={() => setInviteDecision("accept")}
               onDecline={() => {
                 window.history.replaceState(null, "", "/");

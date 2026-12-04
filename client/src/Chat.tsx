@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useContext, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { announceDmClosed } from "./dmClosed";
 import { ApiError, api, uploadAudio, uploadFile } from "./api";
 import { FALLBACK_MAX_FILE_BYTES, forgetUploadLimits, formatBytes, loadUploadLimits, uploadProblem, type UploadLimits } from "./uploadLimits";
 import { AudioPlayer } from "./AudioPlayer";
@@ -370,6 +371,10 @@ export function Chat({
       .then((d) => d.canSend === false && setDmClosed(d.readOnlyReason ?? DM_CLOSED_TEXT))
       .catch(() => {});
   }
+  // A lista de conversas e o botão "Ligar" (no Workspace) também precisam saber que a conversa fechou
+  useEffect(() => {
+    if (isDm && dmClosed !== null) announceDmClosed(channel.id);
+  }, [isDm, dmClosed, channel.id]);
 
   async function choose(file: File | undefined) {
     if (!file) return;

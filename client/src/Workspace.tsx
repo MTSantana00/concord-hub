@@ -366,7 +366,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
   const [navOpen, setNavOpen] = useState(false);
   const calls = useCalls(user?.id, user?.statusKind === "dnd");
   const pickedChannel = channelId;
-  const pickedDm = dmState.selectedId;
+  const pickedDm = `${dmState.selectedId}:${dmState.picks}`; // tocar de novo na DM aberta também fecha o menu
   useEffect(() => setNavOpen(false), [pickedChannel, pickedDm]);
   const modalOpen = settingsOpen || accountOpen || editingChannelId !== null || switcherOpen;
   useEffect(() => {
@@ -682,16 +682,18 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
                 <Icon name={notify.isMuted("dm", dm.id) ? "bellOff" : "bell"} size={16} />
                 <span className="btn-label">{notify.isMuted("dm", dm.id) ? "Silenciada" : "Silenciar"}</span>
               </button>
-              <button
-                type="button"
-                className="small"
-                aria-label={`Ligar para ${dm.user.username}`}
-                disabled={calls.call !== null}
-                onClick={() => calls.start(dm.id)}
-              >
-                <Icon name="phone" size={16} />
-                <span className="btn-label">Ligar</span>
-              </button>
+              {dm.canSend !== false && ( // conversa só para leitura: o servidor recusa a chamada; o motivo aparece no lugar da caixa de texto
+                <button
+                  type="button"
+                  className="small"
+                  aria-label={`Ligar para ${dm.user.username}`}
+                  disabled={calls.call !== null}
+                  onClick={() => calls.start(dm.id)}
+                >
+                  <Icon name="phone" size={16} />
+                  <span className="btn-label">Ligar</span>
+                </button>
+              )}
             </header>
             {calls.call?.state === "active" && calls.call.dmId === dm.id && (
               <VideoGrid

@@ -3,6 +3,7 @@ import { api } from "./api";
 import { Avatar, UserName, useProfiles } from "./profiles";
 import { Badge, useNotify } from "./Notifications";
 import { useSocket } from "./socket";
+import { onDmClosed } from "./dmClosed";
 
 export interface Dm {
   id: number;
@@ -61,6 +62,16 @@ export function useDms() {
     [subscribe, reload],
   );
 
+  // A conversa ficou só para leitura com ela aberta: cadeado na lista e sem "Ligar", sem precisar recarregar
+  useEffect(() => onDmClosed((id) => setDms((prev) => prev.map((d) => (d.id === id && d.canSend !== false ? { ...d, canSend: false } : d)))), []);
+
+  /** Cada toque numa conversa da lista conta, mesmo na que já está aberta (no celular, fecha o menu). */
+  const [picks, setPicks] = useState(0);
+  const select = useCallback((id: number) => {
+    setSelectedId(id);
+    setPicks((n) => n + 1);
+  }, []);
+
   /** Abre (ou cria) a conversa com a pessoa e a deixa selecionada. */
   const open = useCallback(async (userId: number) => {
     const d = await api<{ dm: Dm }>("/api/dms", "POST", { userId });
@@ -68,7 +79,7 @@ export function useDms() {
     setSelectedId(d.dm.id);
   }, []);
 
-  return { dms, selectedId, select: setSelectedId, open, error };
+  return { dms, selectedId, select, picks, open, error };
 }
 
 export function DmList({ dms, selectedId, onSelect }: { dms: Dm[]; selectedId: number | null; onSelect: (id: number) => void }) {

@@ -98,13 +98,23 @@ export function InviteBanner({ check }: { check: InviteCheck | null }) {
   return <p className="invite-note">Você foi convidado! Entre ou crie uma conta para aceitar.</p>;
 }
 
-/** Já logado: pergunta antes de entrar no servidor (antes, só abrir o link já colocava a pessoa lá dentro). */
-export function InviteAccept({ info, onAccept, onDecline }: { info: InviteInfo; onAccept: () => void; onDecline: () => void }) {
+/**
+ * Já logado: pergunta antes de entrar no servidor (antes, só abrir o link já colocava a pessoa lá dentro).
+ * Sem `info` (a prévia não respondeu: sem rede, limite de consultas, erro), pergunta do mesmo jeito, com texto genérico.
+ */
+export function InviteAccept({ info, onAccept, onDecline }: { info: InviteInfo | null; onAccept: () => void; onDecline: () => void }) {
   return (
     <section className="card invite-card" aria-label="Convite">
-      <InviteSummary info={info} />
+      {info ? (
+        <InviteSummary info={info} />
+      ) : (
+        <>
+          <p className="invite-title">Entrar no servidor deste convite?</p>
+          <p className="muted invite-meta">Não deu para conferir os detalhes do convite agora.</p>
+        </>
+      )}
       <div className="row invite-actions">
-        <button type="button" onClick={onAccept} autoFocus>Entrar em {info.server.name}</button>
+        <button type="button" onClick={onAccept} autoFocus>{info ? `Entrar em ${info.server.name}` : "Entrar no servidor"}</button>
         <button type="button" className="secondary" onClick={onDecline}>Agora não</button>
       </div>
     </section>

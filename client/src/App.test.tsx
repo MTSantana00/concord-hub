@@ -297,7 +297,7 @@ describe("convites", () => {
     expect(screen.queryByRole("button", { name: "Convidar amigos" })).toBeNull();
   });
 
-  it("abrir /convite/<código> já logado entra no servidor e limpa o endereço", async () => {
+  it("abrir /convite/<código> já logado, sem a prévia, pergunta; ao confirmar entra no servidor e limpa o endereço", async () => {
     window.history.pushState(null, "", "/convite/abc123");
     const calls = stubApi({
       "GET /api/auth/me": () => ({ status: 200, body: { user: { id: 2, username: "beto" } } }),
@@ -306,6 +306,7 @@ describe("convites", () => {
     });
     render(<App />);
 
+    await userEvent.click(await screen.findByRole("button", { name: "Entrar no servidor" }));
     expect(await screen.findByRole("button", { name: "Os Parças" })).toBeTruthy();
     expect(calls.map((c) => c.key)).toContain("POST /api/invites/abc123/join");
     expect(window.location.pathname).toBe("/");
@@ -326,6 +327,7 @@ describe("convites", () => {
     await userEvent.type(screen.getByLabelText("Senha"), "senha-bem-longa");
     await userEvent.click(screen.getByRole("button", { name: "Entrar" }));
 
+    await userEvent.click(await screen.findByRole("button", { name: "Entrar no servidor" }));
     expect(await screen.findByRole("button", { name: "Os Parças" })).toBeTruthy();
   });
 
@@ -333,6 +335,7 @@ describe("convites", () => {
     window.history.pushState(null, "", "/convite/ruim");
     stubApi({
       "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }),
+      "GET /api/invites/ruim": () => ({ status: 404, body: { status: "invalid", error: "Convite inválido ou expirado" } }),
       "POST /api/invites/ruim/join": () => ({ status: 404, body: { error: "Convite inválido ou expirado" } }),
       "GET /api/servers": () => ({ status: 200, body: { servers: [servidor] } }),
     });
@@ -2009,6 +2012,8 @@ describe("cadastro pelo link de convite", () => {
     const calls = stubApi({
       "GET /api/auth/me": () => naoLogado,
       "POST /api/auth/register": () => ({ status: 201, body: { user: ana } }),
+      // depois do cadastro o convite já foi usado por ela: a prévia diz "usado" e o app entra sem perguntar de novo
+      "GET /api/invites/abc123": () => ({ status: 410, body: { status: "used", error: "Esse convite já foi usado." } }),
       "POST /api/invites/abc123/join": () => ({ status: 200, body: { server: servidor } }),
       "GET /api/servers": () => ({ status: 200, body: { servers: [servidor] } }),
     });
@@ -4705,6 +4710,15 @@ describe("rotas novas do servidor: prévia do convite, DM só leitura e limites 
     expect(screen.queryByLabelText("Mensagem para @beto")).toBeNull();
     expect(screen.queryByRole("button", { name: "Enviar" })).toBeNull();
     expect(screen.getByRole("img", { name: "só leitura" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Ligar para beto" })).toBeNull(); // o servidor recusaria a chamada
+  });
+
+  it("DM que aceita mensagens continua com o botão Ligar", async () => {
+    stubApi(baseDm(true));
+    render(<App />);
+    await abrirDm();
+    expect(await screen.findByLabelText("Mensagem para @beto")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Ligar para beto" })).toBeTruthy();
   });
 
   it("DM: o envio leva 403 porque a conversa fechou agora: confere e esconde a caixa", async () => {
@@ -4724,9 +4738,60 @@ describe("rotas novas do servidor: prévia do convite, DM só leitura e limites 
     render(<App />);
     await abrirDm();
     await userEvent.type(await screen.findByLabelText("Mensagem para @beto"), "oi");
+    expect(screen.getByRole("button", { name: "Ligar para beto" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Enviar" }));
     expect((await screen.findByRole("note")).textContent).toContain("Vocês não dividem mais nenhum servidor.");
     expect(screen.queryByLabelText("Mensagem para @beto")).toBeNull();
+    // sem recarregar: o Ligar some e o cadeado aparece na lista
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Ligar para beto" })).toBeNull());
+    expect(screen.getByRole("img", { name: "só leitura" })).toBeTruthy();
+  });
+
+  it("já logado e a prévia do convite falhou (limite de consultas): pergunta com texto genérico; 'Agora não' não entra", async () => {
+    window.history.pushState(null, "", "/convite/abc123");
+    const calls = stubApi({
+      "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }),
+      "GET /api/invites/abc123": () => ({ status: 429, body: { error: "Muitas consultas. Tente de novo em instantes." } }),
+      "GET /api/servers": () => ({ status: 200, body: { servers: [] } }),
+    });
+    render(<App />);
+    const card = within(await screen.findByRole("region", { name: "Convite" }));
+    expect(card.getByText("Entrar no servidor deste convite?")).toBeTruthy();
+    expect(card.getByRole("button", { name: "Entrar no servidor" })).toBeTruthy();
+    await userEvent.click(card.getByRole("button", { name: "Agora não" }));
+    expect(await screen.findByText("Criar um servidor")).toBeTruthy();
+    expect(calls.some((c) => c.key.startsWith("POST /api/invites"))).toBe(false);
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("já logado e sem rede na prévia: só entra depois de confirmar", async () => {
+    window.history.pushState(null, "", "/convite/abc123");
+    let entrou = false;
+    const calls = stubApi({
+      "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }), // sem a rota da prévia: o fetch falha
+      "POST /api/invites/abc123/join": () => {
+        entrou = true;
+        return { status: 200, body: { server: servidor } };
+      },
+      "GET /api/servers": () => ({ status: 200, body: { servers: entrou ? [servidor] : [] } }),
+    });
+    render(<App />);
+    const botao = await screen.findByRole("button", { name: "Entrar no servidor" });
+    expect(calls.some((c) => c.key === "POST /api/invites/abc123/join")).toBe(false);
+    await userEvent.click(botao);
+    expect(await screen.findByRole("button", { name: "# geral" })).toBeTruthy();
+    expect(calls.filter((c) => c.key === "POST /api/invites/abc123/join")).toHaveLength(1);
+  });
+
+  it("celular: tocar na DM que já está aberta fecha o menu", async () => {
+    stubApi(baseDm(true));
+    render(<App />);
+    await abrirDm();
+    await screen.findByLabelText("Mensagem para @beto");
+    await userEvent.click(screen.getByRole("button", { name: "Abrir menu" }));
+    expect(screen.getByRole("button", { name: "Fechar menu", expanded: true })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: /beto/, current: true }));
+    expect(screen.getByRole("button", { name: "Abrir menu" }).getAttribute("aria-expanded")).toBe("false");
   });
 
   const limites = (extra: object = {}) => ({ maxFileBytes: 1000, maxAudioBytes: 500, maxAudioMs: 300000, dailyBytes: 150 * 1024 * 1024, usedTodayBytes: 0, remainingTodayBytes: 150 * 1024 * 1024, ...extra });
