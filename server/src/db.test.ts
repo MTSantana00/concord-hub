@@ -205,6 +205,13 @@ describe("migração do banco", () => {
     expect(db.prepare("SELECT name, type FROM channels").all()).toEqual([{ name: "geral", type: "text" }]);
     db.exec("INSERT INTO channels (server_id, name, type) VALUES (1, 'sala', 'voice')");
     expect(() => db.exec("INSERT INTO channels (server_id, name, type) VALUES (1, 'x', 'video')")).toThrow();
+    // v19: os canais que já existiam ficam no modo de áudio "voz"; só aceita voz ou musica
+    expect(db.prepare("SELECT name, audio_mode FROM channels ORDER BY id").all()).toEqual([
+      { name: "geral", audio_mode: "voz" },
+      { name: "sala", audio_mode: "voz" },
+    ]);
+    db.exec("UPDATE channels SET audio_mode = 'musica' WHERE name = 'sala'");
+    expect(() => db.exec("UPDATE channels SET audio_mode = 'karaoke' WHERE name = 'sala'")).toThrow();
     db.close();
     openDb(path).close(); // reabrir não tenta adicionar a coluna de novo
   });

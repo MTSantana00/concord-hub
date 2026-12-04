@@ -8,7 +8,7 @@ import request from "supertest";
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, hubOf } from "./app.js";
 import { REMOVED_ACCOUNT, runDataCleanup, sweepOrphanFiles } from "./dataCleanup.js";
-import { openDb, type Db } from "./db.js";
+import { SCHEMA_VERSION, openDb, type Db } from "./db.js";
 import { isPublicAddress } from "./linkPreview.js";
 import type { Mailer, MailMessage } from "./mail.js";
 import { attachRealtime } from "./realtime.js";
@@ -328,7 +328,7 @@ describe("convites com prazo e de quem saiu", () => {
     const days = (Date.parse(rows[0].expires_at!) - Date.now()) / 86_400_000;
     expect(days).toBeGreaterThan(6.99);
     expect(days).toBeLessThanOrEqual(7);
-    expect((again.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(18);
+    expect((again.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION);
     again.close();
   });
 });
