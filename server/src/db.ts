@@ -17,6 +17,7 @@ export type Db = DatabaseSync;
  *  4 = channels.type ('text' ou 'voice')
  *  5 = cargos (roles, members.role_id), convites de uso único (used_by/used_at/revoked_at), bans, audit_log,
  *      users.is_admin / token_version / must_change_password
+ * 19 = modo de áudio do canal de voz (channels.audio_mode: 'voz' ou 'musica'; os canais que já existiam ficam em 'voz')
  * 18 = convites com prazo de validade (invites.expires_at; os pendentes que já existiam ganham 7 dias a partir da migração)
  * 17 = e-mail confirmado da conta (users.email / email_verified_at / email_required) e códigos de verificação (email_codes)
  * 16 = tópico do canal (channels.topic)
@@ -32,7 +33,7 @@ export type Db = DatabaseSync;
  *  6 = perfil (users.display_name/about/status_kind/status_text/avatar_version/avatar_mime) e ícone do servidor
  * Ao mudar o formato: suba o número e acrescente o passo de migração em `openDb`.
  */
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 19;
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS users (
@@ -133,6 +134,7 @@ const SCHEMA = `
     private    INTEGER NOT NULL DEFAULT 0,
     position   INTEGER NOT NULL DEFAULT 0,
     slowmode_seconds INTEGER NOT NULL DEFAULT 0,
+    audio_mode TEXT NOT NULL DEFAULT 'voz' CHECK (audio_mode IN ('voz', 'musica')),
     UNIQUE (server_id, name)
   );
 
@@ -416,6 +418,8 @@ export function openDb(path = ":memory:", opts: OpenOptions = {}): Db {
     addColumn("users", "email_verified_at", "TEXT");
     addColumn("users", "email_required", "INTEGER NOT NULL DEFAULT 0");
     db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (email COLLATE NOCASE) WHERE email IS NOT NULL");
+    // v18 -> v19: modo música por canal de voz (o dono escolhe; quem entra no canal usa o modo do canal)
+    addColumn("channels", "audio_mode", "TEXT NOT NULL DEFAULT 'voz' CHECK (audio_mode IN ('voz', 'musica'))");
     // A primeira conta criada é a administradora da plataforma. Promover a conta mais antiga quando não há nenhuma
     // administradora só acontece na migração que criou o campo, ou com configuração explícita (ADMIN_AUTO_PROMOTE=true):
     // se a administradora sumir por engano, ninguém vira administradora sozinho ao reiniciar.
