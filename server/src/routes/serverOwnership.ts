@@ -49,6 +49,9 @@ export function serverOwnershipRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDi
     const voiceChannels = db.prepare("SELECT id FROM channels WHERE server_id = ? AND type = 'voice'").all(server.id) as { id: number }[];
     const files = messageFileIds(db, "channel_id IN (SELECT id FROM channels WHERE server_id = ?)", server.id);
 
+    // fecha as salas de voz ANTES de apagar: com os canais ainda no banco, o aviso de saída (voice.left) chega a quem está nelas
+    for (const ch of voiceChannels) hub.voice.closeChannel(ch.id);
+
     db.exec("BEGIN");
     try {
       // em cascata: canais, mensagens (com reações, enquetes e votos), categorias, cargos, membros, convites, bans e log
@@ -61,7 +64,6 @@ export function serverOwnershipRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDi
       res.status(500).json({ error: "Não foi possível apagar o servidor agora. Nada foi apagado." });
       return;
     }
-    for (const ch of voiceChannels) hub.voice.closeChannel(ch.id);
     hub.publishToUsers(members, { type: "server.deleted", serverId: server.id });
 
     await Promise.all([removeMessageFiles(mediaDir, files), removeImage(imagesDir, "icon", server.id)]);

@@ -73,7 +73,10 @@ export class Hub {
   dropStaleSessions(userId: number) {
     const current = this.tokenVersion(userId);
     for (const ws of [...(this.sockets.get(userId) ?? [])]) {
-      if (current === null || this.socketVersion.get(ws) !== current) ws.close(CLOSE_SESSION_ENDED, "sessão encerrada");
+      if (current === null || this.socketVersion.get(ws) !== current) {
+        void this.voice.socketRevoked(userId, ws); // antes do close: sai da sala de voz/chamada e do LiveKit
+        ws.close(CLOSE_SESSION_ENDED, "sessão encerrada");
+      }
     }
   }
 
