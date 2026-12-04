@@ -22,6 +22,23 @@ describe("prévia pública do convite", () => {
     expect((await beto.agent.get(`/api/invites/${code}`)).body.alreadyMember).toBe(true);
   });
 
+  it("sem nome de exibição: quem não está logado vê \"Alguém\", nunca o nome de usuário; quem está logado vê o usuário", async () => {
+    const { app, carla, code } = await scenario();
+    const anonimo = await request(app).get(`/api/invites/${code}`);
+    expect(anonimo.status).toBe(200);
+    expect(anonimo.body.invitedBy).toBe("Alguém");
+    expect(JSON.stringify(anonimo.body)).not.toContain("ana");
+    const logada = await carla.agent.get(`/api/invites/${code}`);
+    expect(logada.body).toMatchObject({ invitedBy: "ana", alreadyMember: false });
+  });
+
+  it("com nome de exibição, todo mundo vê só ele", async () => {
+    const { app, ana, carla, code } = await scenario();
+    await ana.agent.patch("/api/profile").send({ displayName: "Ana Paula" });
+    expect((await request(app).get(`/api/invites/${code}`)).body.invitedBy).toBe("Ana Paula");
+    expect((await carla.agent.get(`/api/invites/${code}`)).body.invitedBy).toBe("Ana Paula");
+  });
+
   it("convite usado ou vencido diz só isso (sem o nome do servidor); inválido ou revogado é 404", async () => {
     const { app, ana, carla, server, code } = await scenario();
     await carla.agent.post(`/api/invites/${code}/join`);
@@ -90,6 +107,20 @@ describe("prévia de links", () => {
     }
     expect(buscas).toHaveLength(30);
   });
+});
+
+describe("prévia de links: limite folgado para consultas", () => {
+  it("até 300 consultas por minuto (mesmo já guardadas); a 301ª é 429 com Retry-After, e a conta é por pessoa", async () => {
+    const linkFetcher = async (url: string) => ({ url, title: "Título", description: "", site: "site.com" });
+    const { beto, carla } = await scenario({ rateLimit: true, linkFetcher });
+    const url = "https://site.com/guardado";
+    for (let i = 0; i < 300; i++) expect((await beto.agent.get("/api/link-preview").query({ url })).status).toBe(200);
+    const barrado = await beto.agent.get("/api/link-preview").query({ url });
+    expect(barrado.status).toBe(429);
+    expect(barrado.body.error).toMatch(/Tente de novo/);
+    expect(Number(barrado.headers["retry-after"])).toBeGreaterThan(0);
+    expect((await carla.agent.get("/api/link-preview").query({ url })).status).toBe(200);
+  }, 30_000);
 });
 
 describe("limites de envio visíveis", () => {

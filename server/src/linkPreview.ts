@@ -251,3 +251,14 @@ export async function previewFor(db: Db, rawUrl: string, fetcher: (u: string) =>
   ).run(rawUrl, preview ? 1 : 0, preview?.title ?? "", preview?.description ?? "", preview?.site ?? "");
   return preview;
 }
+
+/**
+ * Limite folgado para toda consulta (inclusive as já guardadas, que não buscam nada lá fora): só segura quem
+ * martela a rota. Rolar uma conversa com muitos links continua longe disso.
+ */
+export const LINK_PREVIEW_LOOKUP_LIMIT: LimitSpec = {
+  max: 300,
+  windowMs: 60_000,
+  by: "user",
+  message: (n) => `Muitas consultas de prévia de link em pouco tempo. Tente de novo em ${n} ${n === 1 ? "segundo" : "segundos"}.`,
+};

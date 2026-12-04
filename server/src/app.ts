@@ -6,7 +6,7 @@ import { requireAuth, type AuthConfig } from "./auth.js";
 import { UsageMeter, type MeterOptions } from "./usage.js";
 import { PushService, type PushConfig, type Sender } from "./push.js";
 import { LIMITS, limiter } from "./rateLimit.js";
-import { LINK_PREVIEW_LIMIT } from "./linkPreview.js";
+import { LINK_PREVIEW_LIMIT, LINK_PREVIEW_LOOKUP_LIMIT } from "./linkPreview.js";
 import { serverOwnershipRouter } from "./routes/serverOwnership.js";
 import { uploadGate } from "./uploadGate.js";
 import { DEFAULT_UPLOAD_LIMITS, bytesSentToday, uploadPrecheck, type UploadLimits } from "./uploadGuard.js";
@@ -177,9 +177,10 @@ export function createApp({ db, offlineGraceMs, ringMs, audioDir, imagesDir, med
   app.use("/api/dms", dmsRouter(db, authConfig, hub, audioFolder));
   app.use("/api/voice", voiceTokenRouter(db, authConfig, hub, mediaPool, makeRoomService));
   app.use("/api/profile", profileRouter(db, authConfig, hub, imagesFolder));
-  // O limite de prévias só conta quando o servidor precisa buscar a página lá fora; prévia já guardada sai na hora
+  // Dois limites: um folgado para toda consulta (300/min) e o de 30/min só quando o servidor precisa buscar a página lá fora
   const previewLimit = limiter(LINK_PREVIEW_LIMIT, rateLimit);
-  app.get("/api/link-preview", auth, (req, res, next) => {
+  const previewLookupLimit = limiter(LINK_PREVIEW_LOOKUP_LIMIT, rateLimit);
+  app.get("/api/link-preview", auth, previewLookupLimit, (req, res, next) => {
     const raw = typeof req.query.url === "string" ? req.query.url : "";
     if (raw.length > 2000 || !parseTarget(raw)) {
       res.status(400).json({ error: "Link inválido" });
