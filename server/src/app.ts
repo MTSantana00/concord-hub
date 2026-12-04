@@ -9,7 +9,7 @@ import { LIMITS, limiter } from "./rateLimit.js";
 import { LINK_PREVIEW_LIMIT } from "./linkPreview.js";
 import { serverOwnershipRouter } from "./routes/serverOwnership.js";
 import { uploadGate } from "./uploadGate.js";
-import { DEFAULT_UPLOAD_LIMITS, uploadPrecheck, type UploadLimits } from "./uploadGuard.js";
+import { DEFAULT_UPLOAD_LIMITS, bytesSentToday, uploadPrecheck, type UploadLimits } from "./uploadGuard.js";
 import { catchAsyncErrors, errorHandler } from "./asyncErrors.js";
 import { oauthRouter } from "./routes/oauth.js";
 import type { Providers } from "./oauth.js";
@@ -21,8 +21,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_INVITE_LIMIT } from "./joining.js";
-import { parseTarget, previewFor, type Preview } from "./linkPreview.js";
-import { audioRouter } from "./routes/audio.js";
+import { cachedPreview, parseTarget, previewFor, type Preview } from "./linkPreview.js";
+import { MAX_AUDIO_BYTES, MAX_AUDIO_MS, audioRouter } from "./routes/audio.js";
 import { dmsRouter } from "./routes/dms.js";
 import { authRouter } from "./routes/auth.js";
 import { emailRouter } from "./routes/email.js";
@@ -33,7 +33,7 @@ import { messagesRouter } from "./routes/messages.js";
 import { pollsRouter } from "./routes/polls.js";
 import { moderationRouter } from "./routes/moderation.js";
 import { profileRouter } from "./routes/profile.js";
-import { richMessagesRouter } from "./routes/richMessages.js";
+import { MAX_ATTACHMENT_BYTES, richMessagesRouter } from "./routes/richMessages.js";
 import { rolesRouter } from "./routes/roles.js";
 import { unreadRouter } from "./routes/unread.js";
 import { serverInvitesRouter } from "./routes/serverInvites.js";
@@ -153,6 +153,7 @@ export function createApp({ db, offlineGraceMs, ringMs, audioDir, imagesDir, med
   app.post("/api/auth/email/send-code", auth, limiter(LIMITS.emailCode, rateLimit));
   app.post("/api/auth/email/verify", auth, limiter(LIMITS.reset, rateLimit));
   app.post("/api/invites/:code/join", limiter(LIMITS.joinInvite, rateLimit));
+  app.get("/api/invites/:code", limiter(LIMITS.invitePreview, rateLimit));
   app.post(["/api/channels/:id/messages", "/api/dms/:id/messages", "/api/channels/:id/polls"], auth, limiter(LIMITS.text, rateLimit));
   app.post(["/api/channels/:id/attachments", "/api/dms/:id/attachments", "/api/channels/:id/audio", "/api/dms/:id/audio"], auth, limiter(LIMITS.uploads, rateLimit), uploadPrecheck(db, audioFolder, uploadLimits), uploadGate());
   app.post(["/api/channels/:id/messages/:messageId/reactions", "/api/dms/:id/messages/:messageId/reactions", "/api/channels/:id/messages/:messageId/vote"], auth, limiter(LIMITS.reactions, rateLimit));
@@ -176,17 +177,44 @@ export function createApp({ db, offlineGraceMs, ringMs, audioDir, imagesDir, med
   app.use("/api/dms", dmsRouter(db, authConfig, hub, audioFolder));
   app.use("/api/voice", voiceTokenRouter(db, authConfig, hub, mediaPool, makeRoomService));
   app.use("/api/profile", profileRouter(db, authConfig, hub, imagesFolder));
-  app.get("/api/link-preview", auth, limiter(LINK_PREVIEW_LIMIT, rateLimit), async (req, res) => {
+  // O limite de prévias só conta quando o servidor precisa buscar a página lá fora; prévia já guardada sai na hora
+  const previewLimit = limiter(LINK_PREVIEW_LIMIT, rateLimit);
+  app.get("/api/link-preview", auth, (req, res, next) => {
     const raw = typeof req.query.url === "string" ? req.query.url : "";
     if (raw.length > 2000 || !parseTarget(raw)) {
       res.status(400).json({ error: "Link inválido" });
       return;
     }
-    res.json({ preview: await previewFor(db, raw, linkFetcher) });
+    const cached = cachedPreview(db, raw);
+    if (cached.hit) {
+      res.json({ preview: cached.preview });
+      return;
+    }
+    previewLimit(req, res, () => {
+      previewFor(db, raw, linkFetcher).then((preview) => res.json({ preview }), next);
+    });
   });
   app.use("/api", unreadRouter(db, authConfig, hub));
   app.use("/api", richMessagesRouter(db, authConfig, hub, audioFolder, uploadLimits));
   app.use("/api", audioRouter(db, authConfig, hub, audioFolder, uploadLimits));
+
+  /** Limites de envio e quanto a pessoa já usou hoje: o app avisa ANTES de mandar um arquivo que seria recusado. */
+  app.get("/api/uploads/limits", auth, (_req, res) => {
+    const used = bytesSentToday(db, res.locals.userId as number);
+    res.json({
+      maxFileBytes: MAX_ATTACHMENT_BYTES,
+      maxAudioBytes: MAX_AUDIO_BYTES,
+      maxAudioMs: MAX_AUDIO_MS,
+      dailyBytes: uploadLimits.dailyBytes,
+      usedTodayBytes: used,
+      remainingTodayBytes: Math.max(0, uploadLimits.dailyBytes - used),
+    });
+  });
+
+  // Endereço da API que não existe: resposta em JSON (o app mostra a mensagem), não a página HTML padrão do Express
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "Endereço da API não encontrado." });
+  });
 
   // Cliente compilado: arquivos estáticos e, para qualquer outro endereço (ex.: /convite/abc), o index.html
   if (clientDir && existsSync(resolve(clientDir, "index.html"))) {

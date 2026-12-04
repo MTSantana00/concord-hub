@@ -68,5 +68,6 @@ export const LIMITS = {
   forgot: { max: 10, windowMs: 60 * 60_000, by: "ip", message: (n) => `Muitos pedidos de recuperação deste endereço. Tente de novo em ${secs(n)}.` },
   reset: { max: 20, windowMs: 15 * 60_000, by: "ip", message: (n) => `Muitas tentativas com código. Tente de novo em ${secs(n)}.` },
   emailCode: { max: 10, windowMs: 60 * 60_000, by: "user", message: (n) => `Muitos códigos pedidos. Tente de novo em ${secs(n)}.` },
+  invitePreview: { max: 60, windowMs: 15 * 60_000, by: "ip", message: (n) => `Muitas consultas de convite. Tente de novo em ${secs(n)}.` },
   joinInvite: { max: 30, windowMs: 60 * 60_000, by: "ip", message: (n) => `Muitas tentativas com convites. Tente de novo em ${secs(n)}.` },
 } satisfies Record<string, LimitSpec>;
