@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { updateNotifyPrefs, useNotifyPrefs } from "./notifyPrefs";
 import { LinkedAccounts } from "./oauthClient";
 import { currentSubscription, disablePush, enablePush, pushSupported, serverKey } from "./push";
@@ -462,6 +462,67 @@ function UsagePanel() {
   );
 }
 
+/** Baixa o backup do banco: o servidor pede a senha de novo (POST) e devolve o arquivo. */
+async function downloadBackup(password: string) {
+  const res = await fetch("/api/admin/backup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+    credentials: "same-origin",
+  });
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(data.error ?? "Não foi possível gerar o backup");
+  }
+  const blob = await res.blob();
+  const name = /filename="?([^";]+)"?/.exec(res.headers?.get("Content-Disposition") ?? "")?.[1] ?? "concord-backup.db";
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Pede a senha e baixa um backup novo do banco (cada download é registrado e avisado por e-mail). */
+function BackupDownload() {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setDone(false);
+    setBusy(true);
+    try {
+      await downloadBackup(password);
+      setPassword("");
+      setDone(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível gerar o backup");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="stack-form" onSubmit={onSubmit} aria-label="Baixar backup">
+      <p className="muted">O backup leva tudo (mensagens, conversas diretas, e-mails). Por isso pede a sua senha de novo, fica registrado nos avisos da administração e as administradoras recebem um e-mail a cada download.</p>
+      <label>
+        Sua senha
+        <input type="password" value={password} onChange={(e) => { setPassword(e.target.value); setDone(false); }} autoComplete="current-password" required />
+      </label>
+      {error && <p role="alert" className="error">{error}</p>}
+      {done && <p role="status" className="ok">Backup baixado. Guarde o arquivo num lugar seguro: ele tem os dados de todo mundo.</p>}
+      <button type="submit" disabled={busy || password === ""}>{busy ? "Gerando o backup…" : "Baixar um backup agora"}</button>
+    </form>
+  );
+}
+
 /** Só a administradora: backups do banco (automáticos na VM e um para baixar e guardar fora dela). */
 function AdminSection() {
   const [backups, setBackups] = useState<{ name: string; size: number; createdAt: string }[] | null>(null);
@@ -484,20 +545,52 @@ function AdminSection() {
         </p>
       )}
       <p className="muted">Os automáticos ficam na própria VM. Baixe um de vez em quando e guarde no seu computador: é a cópia que sobrevive se a VM se perder. Não inclui os arquivos anexados.</p>
-      <a className="button-link" href="/api/admin/backup" download>Baixar um backup agora</a>
+      <BackupDownload />
       <UsagePanel />
     </section>
   );
 }
 
+export interface OwnedServer {
+  id: number;
+  name: string;
+}
+
+/** Quem é dono de servidores: explica o que fazer antes e leva às opções de cada um. */
+function OwnedServersNotice({ servers, onOpenServer }: { servers: OwnedServer[]; onOpenServer?: (serverId: number) => void }) {
+  return (
+    <div className="danger-zone" role="status" aria-label="Servidores de que você é dono">
+      <p>
+        Antes de excluir a conta, resolva {servers.length === 1 ? "o servidor de que você é dono" : `os ${servers.length} servidores de que você é dono`}: <strong>passe a posse</strong> para outro membro (o servidor continua existindo) ou <strong>apague</strong> o servidor (as mensagens e os arquivos dele somem para todos).
+      </p>
+      <ul className="owned-servers">
+        {servers.map((s) => (
+          <li key={s.id}>
+            <strong>{s.name}</strong>
+            {onOpenServer && (
+              <button type="button" className="small secondary" aria-label={`Transferir ou apagar ${s.name}`} onClick={() => onOpenServer(s.id)}>
+                Transferir ou apagar…
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p className="muted">Depois disso, volte aqui para excluir a conta.</p>
+    </div>
+  );
+}
+
 /** Excluir a própria conta (LGPD): pede o nome de usuário e a senha, e apaga tudo da pessoa. */
-function DeleteAccountSection() {
+function DeleteAccountSection({ ownedServers = [], onOpenServer }: { ownedServers?: OwnedServer[]; onOpenServer?: (serverId: number) => void }) {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** O servidor recusou porque a pessoa ainda é dona de servidores (a lista dele vale mais que a da tela). */
+  const [refused, setRefused] = useState<OwnedServer[] | null>(null);
+  const owned = refused ?? ownedServers;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -507,7 +600,13 @@ function DeleteAccountSection() {
       await api<void>("/api/auth/delete-account", "POST", { confirm, password });
       await logout(); // o servidor já apagou a conta e o cookie; isto só limpa a tela
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Algo deu errado");
+      const list = err instanceof ApiError && err.status === 409 ? err.data.ownedServers : undefined;
+      if (Array.isArray(list) && list.length > 0) {
+        setRefused(list as OwnedServer[]);
+        setPassword("");
+      } else {
+        setError(err instanceof Error ? err.message : "Algo deu errado");
+      }
       setBusy(false);
     }
   }
@@ -520,10 +619,17 @@ function DeleteAccountSection() {
           <p className="muted">Apaga a sua conta, as suas mensagens, conversas diretas, foto e arquivos enviados. Não dá para desfazer.</p>
           <button type="button" className="small danger" onClick={() => setOpen(true)}>Excluir minha conta…</button>
         </>
+      ) : owned.length > 0 ? (
+        <>
+          <OwnedServersNotice servers={owned} onOpenServer={onOpenServer} />
+          <div className="row">
+            <button type="button" className="small secondary" onClick={() => { setOpen(false); setRefused(null); setError(null); }}>Cancelar</button>
+          </div>
+        </>
       ) : (
         <form className="stack-form" onSubmit={onSubmit}>
           <p className="muted">
-            Isto apaga <strong>para sempre</strong> a sua conta, as suas mensagens (nos servidores e nas conversas diretas, inclusive para quem conversou com você), a foto e os arquivos que você enviou. Quem é dono de um servidor precisa apagá-lo antes. Cópias de segurança antigas somem em até 14 dias.
+            Isto apaga <strong>para sempre</strong> a sua conta, as suas mensagens (nos servidores e nas conversas diretas, inclusive para quem conversou com você), a foto e os arquivos que você enviou. Quem é dono de um servidor precisa antes passar a posse ou apagar o servidor. Cópias de segurança antigas somem em até 14 dias.
           </p>
           <label>
             Digite o seu usuário ({user?.username}) para confirmar
@@ -545,7 +651,17 @@ function DeleteAccountSection() {
 }
 
 /** Janelinha "Minha conta": trocar a senha e sair de todos os aparelhos. */
-export function AccountSettings({ onClose }: { onClose: () => void }) {
+export function AccountSettings({
+  onClose,
+  ownedServers,
+  onOpenServer,
+}: {
+  onClose: () => void;
+  /** Servidores de que a pessoa é dona (para explicar antes de excluir a conta). */
+  ownedServers?: OwnedServer[];
+  /** Abre as configurações de um servidor na aba "Posse e exclusão". */
+  onOpenServer?: (serverId: number) => void;
+}) {
   const dialog = useDialog(onClose);
   const { user } = useAuth();
   const [message, setMessage] = useState<string | null>(null);
@@ -584,7 +700,7 @@ export function AccountSettings({ onClose }: { onClose: () => void }) {
         <button type="button" className="secondary" onClick={() => void logoutAll()}>Sair de todos os outros aparelhos</button>
         {message && <p role="status" className="ok">{message}</p>}
         {error && <p role="alert" className="error">{error}</p>}
-        {!user?.isAdmin && <DeleteAccountSection />}
+        {!user?.isAdmin && <DeleteAccountSection ownedServers={ownedServers} onOpenServer={onOpenServer} />}
         <p className="legal-note">
           <a href="/termos.html" target="_blank" rel="noopener">Termos de uso</a> · <a href="/privacidade.html" target="_blank" rel="noopener">Privacidade</a> · <a href="/licencas.html" target="_blank" rel="noopener">Licenças de terceiros</a>
         </p>

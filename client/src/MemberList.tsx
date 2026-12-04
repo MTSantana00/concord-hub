@@ -48,7 +48,7 @@ export function MemberList({
           setMembers((prev) => prev.filter((m) => m.id !== event.userId));
         } else if (event.type === "member.timeout" && event.serverId === serverId) {
           setMembers((prev) => prev.map((m) => (m.id === event.userId ? { ...m, timeoutUntil: event.timeoutUntil } : m)));
-        } else if (event.type === "roles.changed" && event.serverId === serverId) {
+        } else if ((event.type === "roles.changed" || event.type === "server.owner_changed") && event.serverId === serverId) {
           api<{ members: Member[] }>(`/api/servers/${serverId}/members`).then((d) => setMembers(d.members)).catch(() => {});
         }
       }),

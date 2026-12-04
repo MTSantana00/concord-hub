@@ -59,7 +59,7 @@ export function useServerAccess(serverId: number | null, isOwner: boolean) {
   useEffect(
     () =>
       subscribe((event) => {
-        if (event.type === "roles.changed" && event.serverId === serverId) reload();
+        if ((event.type === "roles.changed" || event.type === "server.owner_changed") && event.serverId === serverId) reload();
       }),
     [subscribe, serverId, reload],
   );
