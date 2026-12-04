@@ -56,7 +56,7 @@ export function applyAppearance(a: Appearance) {
   root.style.setProperty("--accent-hover", darken(accent));
   root.style.fontSize = `${FONT_PX[a.fontSize]}px`;
   // barra de status do celular (Android e app instalado) na cor do topo do app
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#f2f3f5" : "#0e1015");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#e7ecf4" : "#07090e");
   // no app de celular, ícones da barra de status escuros no tema claro e claros no escuro
   const bar = (window as unknown as { Capacitor?: { Plugins?: { StatusBar?: { setStyle?: (o: { style: string }) => Promise<void> } } } }).Capacitor?.Plugins?.StatusBar;
   bar?.setStyle?.({ style: light ? "LIGHT" : "DARK" }).catch(() => {});
@@ -75,8 +75,18 @@ export function useAppearance() {
         // sem armazenamento: vale só até recarregar
       }
       applyAppearance(next);
+      window.dispatchEvent(new CustomEvent("concord:appearance", { detail: next }));
       return next;
     });
+  }, []);
+
+  useEffect(() => {
+    const onSync = (e: Event) => {
+      const next = (e as CustomEvent<Appearance>).detail;
+      if (next) setAppearance(next);
+    };
+    window.addEventListener("concord:appearance", onSync);
+    return () => window.removeEventListener("concord:appearance", onSync);
   }, []);
 
   // No modo automático, acompanha o sistema quando ele troca de claro para escuro

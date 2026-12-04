@@ -85,12 +85,16 @@ export function Chat({
   channel,
   canModerate = false,
   readOnly = false,
+  membersOpen,
+  onToggleMembers,
 }: {
   kind?: "channel" | "dm";
   channel: { id: number; name: string; slowmodeSeconds?: number; topic?: string };
   canModerate?: boolean;
   /** Canal somente leitura para quem está vendo: sem campo para escrever. */
   readOnly?: boolean;
+  membersOpen?: boolean;
+  onToggleMembers?: () => void;
 }) {
   const isDm = kind === "dm";
   const basePath = isDm ? `/api/dms/${channel.id}` : `/api/channels/${channel.id}`;
@@ -529,23 +533,54 @@ export function Chat({
       onDragLeave={(e) => e.currentTarget === e.target && setDragging(false)}
       onDrop={onDrop}
     >
-      {!isDm && !!channel.topic && <p className="channel-topic" title={channel.topic}>{channel.topic}</p>}
-      <div className="chat-tools">
-        <form className="search-form" role="search" onSubmit={runSearch}>
-          <input
-            type="search"
-            aria-label="Buscar mensagens"
-            placeholder="Buscar nesta conversa"
-            value={query}
-            maxLength={100}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </form>
-        <button type="button" className="small secondary pins-button" aria-pressed={panel === "pins"} title="Mensagens fixadas" onClick={() => void openPins()}>
-          <Icon name="pin" size={16} />
-          <span className="btn-label">Fixadas</span>
-        </button>
-      </div>
+      {!isDm ? (
+        <header className="stage-header">
+          <div className="stage-title-wrap">
+            <strong className="stage-title"><span className="stage-hash" aria-hidden="true">#</span> {channel.name}</strong>
+            {!!channel.topic && <span className="stage-divider" aria-hidden="true" />}
+            {!!channel.topic && <p className="channel-topic" title={channel.topic}>{channel.topic}</p>}
+          </div>
+          <div className="chat-tools">
+            <form className="search-form" role="search" onSubmit={runSearch}>
+              <input
+                type="search"
+                aria-label="Buscar mensagens"
+                placeholder="Buscar nesta conversa"
+                value={query}
+                maxLength={100}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </form>
+            <button type="button" className="small secondary pins-button" aria-pressed={panel === "pins"} title="Mensagens fixadas" onClick={() => void openPins()}>
+              <Icon name="pin" size={16} />
+              <span className="btn-label">Fixadas</span>
+            </button>
+            {onToggleMembers && (
+              <button type="button" className="small secondary members-toggle-btn" aria-pressed={membersOpen} aria-label={membersOpen ? "Ocultar membros" : "Mostrar membros"} title="Membros" onClick={onToggleMembers}>
+                <Icon name="users" size={16} />
+                <span className="btn-label">Membros</span>
+              </button>
+            )}
+          </div>
+        </header>
+      ) : (
+        <div className="chat-tools">
+          <form className="search-form" role="search" onSubmit={runSearch}>
+            <input
+              type="search"
+              aria-label="Buscar mensagens"
+              placeholder="Buscar nesta conversa"
+              value={query}
+              maxLength={100}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </form>
+          <button type="button" className="small secondary pins-button" aria-pressed={panel === "pins"} title="Mensagens fixadas" onClick={() => void openPins()}>
+            <Icon name="pin" size={16} />
+            <span className="btn-label">Fixadas</span>
+          </button>
+        </div>
+      )}
       {panel && (
         <section className="side-panel" aria-label={panel === "pins" ? "Mensagens fixadas" : "Resultados da busca"}>
           <header>

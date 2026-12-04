@@ -64,11 +64,13 @@ export function OAuthButtons({ inviteCode }: { inviteCode?: string | null }) {
   return (
     <div className="oauth-buttons">
       <p className="muted oauth-or">ou</p>
-      {providers.map((p) => (
-        <a key={p} className={`oauth-btn ${p}`} href={`/api/auth/oauth/${p}/start${q}`}>
-          Entrar com {PROVIDER_LABEL[p]}
-        </a>
-      ))}
+      <div className="oauth-grid">
+        {providers.map((p) => (
+          <a key={p} className={`oauth-btn ${p}`} href={`/api/auth/oauth/${p}/start${q}`}>
+            Entrar com {PROVIDER_LABEL[p]}
+          </a>
+        ))}
+      </div>
     </div>
   );
 }

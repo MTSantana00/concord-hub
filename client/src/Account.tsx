@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { ApiError, api } from "./api";
 import { updateNotifyPrefs, useNotifyPrefs } from "./notifyPrefs";
 import { LinkedAccounts } from "./oauthClient";
@@ -12,6 +12,7 @@ import { useDialog } from "./useDialog";
 import { HOTKEYS, comboFromEvent, conflictFor, isValidCombo, prettyCombo, resetHotkeys, setHotkey, setHotkeyCapturing, useHotkeyConfig, type HotkeyAction } from "./hotkeys";
 import { putImage, squareThumbnail } from "./image";
 import { Avatar } from "./profiles";
+import { keyLabel, updateVoicePrefs, useVoicePrefs } from "./voicePrefs";
 
 function PasswordForm({ forced, onDone }: { forced?: boolean; onDone?: () => void }) {
   const { reload } = useAuth();
@@ -406,6 +407,54 @@ function HotkeysSection() {
   );
 }
 
+/** Preferências pessoais de chamada e transmissão, válidas neste aparelho. */
+function VoicePreferencesSection() {
+  const prefs = useVoicePrefs();
+  const [capturing, setCapturing] = useState(false);
+
+  useEffect(() => {
+    if (!capturing) return;
+    setHotkeyCapturing(true);
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code !== "Escape") updateVoicePrefs({ pttKey: e.code });
+      setCapturing(false);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      setHotkeyCapturing(false);
+    };
+  }, [capturing]);
+
+  return (
+    <section aria-label="Voz e vídeo">
+      <h3>Voz e vídeo</h3>
+      <p className="muted">Preferências pessoais, guardadas neste aparelho.</p>
+      <label className="check">
+        <input type="checkbox" checked={prefs.pushToTalk} onChange={(e) => updateVoicePrefs({ pushToTalk: e.target.checked })} />
+        <span>Falar só enquanto seguro uma tecla</span>
+      </label>
+      {prefs.pushToTalk && (
+        <button type="button" className="small secondary" onClick={() => setCapturing(true)}>
+          {capturing ? "Pressione uma tecla (Esc cancela)" : `Tecla para falar: ${keyLabel(prefs.pttKey)} · Trocar`}
+        </button>
+      )}
+      <label>
+        Qualidade da transmissão de tela
+        <select value={prefs.screenFps} onChange={(e) => updateVoicePrefs({ screenFps: Number(e.target.value) as 30 | 60 | 120 | 240 })}>
+          <option value={30}>30 fps · Mais leve</option>
+          <option value={60}>60 fps · Recomendado</option>
+          <option value={120}>120 fps · Exige PC e internet fortes</option>
+          <option value={240}>240 fps · Experimental</option>
+        </select>
+      </label>
+      <p className="muted">A qualidade escolhida vale no próximo compartilhamento e não supera a frequência do monitor.</p>
+    </section>
+  );
+}
+
 interface Usage {
   month: string;
   voice: { minutes: number; minutesLimit: number; gb: number; gbLimit: number };
@@ -666,8 +715,31 @@ export function AccountSettings({
 }) {
   const dialog = useDialog(onClose);
   const { user } = useAuth();
+  const [activeTab, setActiveTab] = useState("profile");
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const tabs = [
+    { id: "profile", label: "Perfil" },
+    { id: "appearance", label: "Aparência" },
+    { id: "account", label: "Conta" },
+    { id: "notifications", label: "Avisos" },
+    { id: "voice", label: "Voz e vídeo" },
+    { id: "shortcuts", label: "Atalhos" },
+    ...(user?.isAdmin ? [{ id: "admin", label: "Administração" }] : []),
+  ];
+
+  function moveTab(e: ReactKeyboardEvent<HTMLDivElement>) {
+    const current = tabs.findIndex((tab) => tab.id === activeTab);
+    let next = current;
+    if (e.key === "ArrowRight") next = (current + 1) % tabs.length;
+    else if (e.key === "ArrowLeft") next = (current - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    else return;
+    e.preventDefault();
+    setActiveTab(tabs[next].id);
+    document.getElementById(`account-tab-${tabs[next].id}`)?.focus();
+  }
 
   async function logoutAll() {
     setError(null);
@@ -688,21 +760,44 @@ export function AccountSettings({
           <button type="button" className="small secondary" onClick={onClose} aria-label="Fechar">Fechar</button>
         </header>
         <p className="muted">Você é <strong>{user?.username}</strong>{user?.isAdmin ? " (administradora da plataforma)" : ""}.</p>
-        <ProfileSection />
-        <AppearanceSection />
-        <EmailSection />
-        <LinkedAccounts />
-        <NotificationsSection />
-        <HotkeysSection />
-        {user?.isAdmin && <AdminSection />}
-        <h3>Trocar a senha</h3>
-        <PasswordForm />
-        <h3>Aparelhos</h3>
-        <p className="muted">Se perdeu o celular ou deixou a conta aberta em algum lugar, desconecte tudo. Este aparelho continua logado.</p>
-        <button type="button" className="secondary" onClick={() => void logoutAll()}>Sair de todos os outros aparelhos</button>
-        {message && <p role="status" className="ok">{message}</p>}
-        {error && <p role="alert" className="error">{error}</p>}
-        {!user?.isAdmin && <DeleteAccountSection ownedServers={ownedServers} onOpenServer={onOpenServer} />}
+        <div className="account-tabs" role="tablist" aria-label="Seções da conta" onKeyDown={moveTab}>
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              id={`account-tab-${tab.id}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              aria-controls="account-tabpanel"
+              tabIndex={activeTab === tab.id ? 0 : -1}
+              onClick={() => setActiveTab(tab.id)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div id="account-tabpanel" className="account-tabpanel" role="tabpanel" aria-labelledby={`account-tab-${activeTab}`} tabIndex={0}>
+          {activeTab === "profile" && <ProfileSection />}
+          {activeTab === "appearance" && <AppearanceSection />}
+          {activeTab === "account" && (
+            <>
+              <EmailSection />
+              <LinkedAccounts />
+              <h3>Trocar a senha</h3>
+              <PasswordForm />
+              <h3>Aparelhos</h3>
+              <p className="muted">Se perdeu o celular ou deixou a conta aberta em algum lugar, desconecte tudo. Este aparelho continua logado.</p>
+              <button type="button" className="secondary" onClick={() => void logoutAll()}>Sair de todos os outros aparelhos</button>
+              {message && <p role="status" className="ok">{message}</p>}
+              {error && <p role="alert" className="error">{error}</p>}
+              {!user?.isAdmin && <DeleteAccountSection ownedServers={ownedServers} onOpenServer={onOpenServer} />}
+            </>
+          )}
+          {activeTab === "notifications" && <NotificationsSection />}
+          {activeTab === "voice" && <VoicePreferencesSection />}
+          {activeTab === "shortcuts" && <HotkeysSection />}
+          {activeTab === "admin" && user?.isAdmin && <AdminSection />}
+        </div>
         <p className="legal-note">
           <a href="/termos.html" target="_blank" rel="noopener">Termos de uso</a> · <a href="/privacidade.html" target="_blank" rel="noopener">Privacidade</a> · <a href="/licencas.html" target="_blank" rel="noopener">Licenças de terceiros</a>
         </p>

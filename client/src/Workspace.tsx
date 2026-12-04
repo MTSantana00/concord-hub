@@ -1,4 +1,5 @@
 import { AccountNotices } from "./AccountNotices";
+import { useAppearance } from "./appearance";
 import { Icon } from "./Icon";
 import { playCallSound } from "./sounds";
 import { useHotkeys } from "./hotkeys";
@@ -171,6 +172,11 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
   const dmState = useDms();
   const { subscribe } = useSocket();
   const notify = useNotify();
+  const { appearance, update: updateAppearance } = useAppearance();
+  const [membersOpen, setMembersOpen] = useState(() => typeof window === "undefined" || window.innerWidth > 900);
+  const isLightTheme =
+    appearance.theme === "light" ||
+    (appearance.theme === "auto" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: light)").matches);
 
   useEffect(() => {
     (async () => {
@@ -520,9 +526,11 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
     </li>
   );
 
+  const hasRightPanel = !inDms && !!selected && !showCreate && !!user && membersOpen;
+
   return (
     <ServerScope.Provider value={inDms ? null : selected?.id ?? null}>
-    <div className={`workspace${navOpen ? " nav-open" : ""}`}>
+    <div className={`workspace${navOpen ? " nav-open" : ""}${hasRightPanel ? "" : " no-right"}${hasRightPanel ? " members-open" : ""}`}>
       <CallBanner calls={calls} />
       <header className="mobile-bar">
         <button type="button" className="mobile-menu" aria-label={navOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={navOpen} onClick={() => setNavOpen((v) => !v)}>
@@ -532,8 +540,20 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
           <strong>{inDms ? (dm ? `@${dm.user.username}` : "Mensagens diretas") : channel ? (channel.type === "voice" ? `🔊 ${channel.name}` : `# ${channel.name}`) : "Concord Hub"}</strong>
           {!inDms && selected && <span className="muted">{selected.name}</span>}
         </div>
+        {!inDms && selected && !showCreate && (
+          <button
+            type="button"
+            className="mobile-menu mobile-members-btn"
+            aria-label={membersOpen ? "Ocultar membros" : "Mostrar membros"}
+            aria-pressed={membersOpen}
+            onClick={() => setMembersOpen((v) => !v)}
+          >
+            <Icon name="users" size={20} />
+          </button>
+        )}
       </header>
       {navOpen && <button type="button" className="drawer-backdrop" aria-label="Fechar menu" onClick={() => setNavOpen(false)} />}
+      {hasRightPanel && <button type="button" className="drawer-backdrop mobile-only" aria-label="Fechar membros" onClick={() => setMembersOpen(false)} />}
       <nav className="rail" aria-label="Servidores">
         <button
           type="button"
@@ -546,6 +566,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
           @
           <Badge count={dmTotals} muted={false} />
         </button>
+        <div className="rail-divider" aria-hidden="true" />
         {servers.map((s) => (
           <button
             key={s.id}
@@ -563,37 +584,77 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
         <button type="button" className="rail-item add" title="Criar servidor" aria-label="Criar servidor" onClick={() => { setView("servers"); setCreating(true); }}>
           +
         </button>
+        <div className="rail-spacer" />
+        <button
+          type="button"
+          className="rail-item rail-theme"
+          title={isLightTheme ? "Mudar para tema escuro" : "Mudar para tema claro"}
+          aria-label={isLightTheme ? "Mudar para tema escuro" : "Mudar para tema claro"}
+          onClick={() => updateAppearance({ theme: isLightTheme ? "dark" : "light" })}
+        >
+          <Icon name={isLightTheme ? "moon" : "sun"} size={18} />
+        </button>
       </nav>
 
       <aside className="side">
-        <header className="side-head">{inDms ? "Mensagens diretas" : selected && !showCreate ? selected.name : "Concord Hub"}</header>
-        {selected && !showCreate && (
-          <button type="button" className="small secondary settings-button" onClick={() => setSettingsOpen(true)}>
-            <Icon name="gear" size={16} /> Servidor
-          </button>
-        )}
-        {selected && !showCreate && (
-          <button type="button" className="small secondary settings-button" aria-pressed={notify.isMuted("server", selected.id)} onClick={() => notify.toggleMute("server", selected.id)}>
-            <Icon name={notify.isMuted("server", selected.id) ? "bellOff" : "bell"} size={16} />
-            {notify.isMuted("server", selected.id) ? " Servidor silenciado" : " Silenciar servidor"}
-          </button>
-        )}
-        {selected && !showCreate && access.can("invite") && (
+        <div className="side-head-bar">
+          <header className="side-head">{inDms ? "Mensagens diretas" : selected && !showCreate ? selected.name : "Concord Hub"}</header>
+          {selected && !showCreate && (
+            <div className="side-head-actions">
+              {access.can("invite") && (
+                <button
+                  type="button"
+                  className="icon-pill"
+                  aria-label="Convidar amigos"
+                  title="Convidar amigos"
+                  onClick={() => void createInvite(selected.id)}
+                >
+                  <Icon name="link" size={16} />
+                </button>
+              )}
+              <button
+                type="button"
+                className={`icon-pill${notify.isMuted("server", selected.id) ? " is-active" : ""}`}
+                aria-pressed={notify.isMuted("server", selected.id)}
+                aria-label={notify.isMuted("server", selected.id) ? "Servidor silenciado" : "Silenciar servidor"}
+                title={notify.isMuted("server", selected.id) ? "Servidor silenciado" : "Silenciar servidor"}
+                onClick={() => notify.toggleMute("server", selected.id)}
+              >
+                <Icon name={notify.isMuted("server", selected.id) ? "bellOff" : "bell"} size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-pill"
+                aria-label="Servidor"
+                title="Configurações do servidor"
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Icon name="gear" size={16} />
+              </button>
+            </div>
+          )}
+        </div>
+        {selected && !showCreate && access.can("invite") && (inviteLink || inviteError) && (
           <div className="invite">
-            <button type="button" className="small" onClick={() => void createInvite(selected.id)}>
-              Convidar amigos
-            </button>
             {inviteLink && (
               <>
-                <input readOnly value={inviteLink} aria-label="Link de convite" onFocus={(e) => e.currentTarget.select()} />
-                <button type="button" className="small" onClick={() => void navigator.clipboard?.writeText(inviteLink)}>
-                  Copiar
-                </button>
+                <div className="row">
+                  <input readOnly value={inviteLink} aria-label="Link de convite" onFocus={(e) => e.currentTarget.select()} />
+                  <button type="button" className="small" onClick={() => void navigator.clipboard?.writeText(inviteLink)}>
+                    Copiar
+                  </button>
+                </div>
                 <span className="muted">Vale para 1 pessoa, por {INVITE_DAYS} dias.</span>
               </>
             )}
             {inviteError && <p role="alert" className="error">{inviteError}</p>}
           </div>
+        )}
+        {!inDms && selected && !showCreate && (
+          <button type="button" className="quick-search-trigger" onClick={() => setSwitcherOpen(true)}>
+            <span className="quick-search-label"><Icon name="search" size={14} /> Ir para um canal…</span>
+            <kbd>⌘K</kbd>
+          </button>
         )}
         {inDms && <DmList dms={dmState.dms} selectedId={dmState.selectedId} onSelect={dmState.select} />}
         {!inDms && (
@@ -632,9 +693,6 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
           )}
         </ul>
         )}
-        {selected && !showCreate && user && (
-          <MemberList key={selected.id} serverId={selected.id} currentUserId={user.id} onMessage={(id) => void openDm(id)} />
-        )}
         {callTarget === null && voice.elsewhere && handoffDismissed !== voice.elsewhere.channelId && (
           <VoiceHandoff
             roomName={servers.flatMap((s) => s.channels).find((c) => c.id === voice.elsewhere?.channelId)?.name ?? "uma sala"}
@@ -645,10 +703,10 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
         {callTarget !== null && <VoiceBar title={barTitle} call={call} idle={callTarget.kind === "channel" ? idle : undefined} onLeave={callTarget.kind === "dm" ? calls.hangup : voice.leave} />}
         <div ref={call.audioBox} hidden />
         <footer className="user-bar">
-          {user && <Avatar id={user.id} username={user.username} size={26} />}
+          {user && <Avatar id={user.id} username={user.username} size={28} />}
           <span className="user-name">{user && <UserName id={user.id} username={user.username} />}</span>
-          <button type="button" className="small secondary" aria-label="Minha conta" title="Minha conta" onClick={() => setAccountOpen(true)}><Icon name="gear" size={18} /></button>
-          <button type="button" className="small secondary logout-button" title="Sair da conta" onClick={() => void logout()}><Icon name="logout" size={18} /><span className="btn-label">Sair</span></button>
+          <button type="button" className="icon-pill" aria-label="Minha conta" title="Minha conta" onClick={() => setAccountOpen(true)}><Icon name="gear" size={17} /></button>
+          <button type="button" className="icon-pill logout-button" aria-label="Sair" title="Sair da conta" onClick={() => void logout()}><Icon name="logout" size={17} /></button>
         </footer>
       </aside>
 
@@ -728,8 +786,22 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
             onLeave={voice.leave}
           />
         )}
-        {!showCreate && channel && channel.type !== "voice" && <Chat key={channel.id} channel={channel} canModerate={access.can("manage_messages")} readOnly={!!channel.readOnly && !access.can("manage_channels")} />}
+        {!showCreate && channel && channel.type !== "voice" && (
+          <Chat
+            key={channel.id}
+            channel={channel}
+            canModerate={access.can("manage_messages")}
+            readOnly={!!channel.readOnly && !access.can("manage_channels")}
+            membersOpen={membersOpen}
+            onToggleMembers={() => setMembersOpen((v) => !v)}
+          />
+        )}
       </section>
+      {hasRightPanel && selected && user && (
+        <aside className="right-panel" aria-label="Painel de membros">
+          <MemberList key={selected.id} serverId={selected.id} currentUserId={user.id} onMessage={(id) => void openDm(id)} />
+        </aside>
+      )}
       {switcherOpen && (
         <QuickSwitcher
           targets={servers.flatMap((s) => s.channels.filter((c) => c.type !== "voice").map((c) => ({ serverId: s.id, serverName: s.name, channelId: c.id, channelName: c.name })))}

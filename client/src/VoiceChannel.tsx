@@ -9,6 +9,7 @@ import { Avatar, UserName } from "./profiles";
 import { getVoicePrefs, keyLabel, updateVoicePrefs, useVoicePrefs, VOICE_EFFECTS, type VoiceEffect } from "./voicePrefs";
 import { useSocket } from "./socket";
 import { playCallSound } from "./sounds";
+import { useDialog } from "./useDialog";
 
 /** O LiveKit é pesado: só é baixado quando alguém entra numa sala de voz ou chamada. */
 type LK = typeof import("livekit-client");
@@ -850,21 +851,22 @@ function MicTester() {
 }
 
 function VoiceSettings({ call }: { call: ReturnType<typeof useVoiceCall> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="small secondary voice-settings-trigger" aria-expanded={open} onClick={() => setOpen(true)}>
+        ⚙ Ajustes de voz
+      </button>
+      {open && <VoiceSettingsPanel call={call} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function VoiceSettingsPanel({ call, onClose }: { call: ReturnType<typeof useVoiceCall>; onClose: () => void }) {
   const prefs = useVoicePrefs();
   const devices = useDevices();
-  const [capturing, setCapturing] = useState(false);
+  const dialog = useDialog(onClose);
   const canPickSpeaker = typeof HTMLMediaElement !== "undefined" && "setSinkId" in HTMLMediaElement.prototype;
-
-  useEffect(() => {
-    if (!capturing) return;
-    const onKey = (e: KeyboardEvent) => {
-      e.preventDefault();
-      if (e.code !== "Escape") updateVoicePrefs({ pttKey: e.code });
-      setCapturing(false);
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [capturing]);
 
   const select = (label: string, kind: "audioinput" | "videoinput" | "audiooutput", value: string) => {
     const list = devices.filter((d) => d.kind === kind);
@@ -884,62 +886,57 @@ function VoiceSettings({ call }: { call: ReturnType<typeof useVoiceCall> }) {
   };
 
   return (
-    <details className="voice-settings">
-      <summary>⚙ Ajustes de voz</summary>
-      {select("Microfone", "audioinput", prefs.micId)}
-      {select("Câmera", "videoinput", prefs.camId)}
-      {canPickSpeaker && select("Caixa de som", "audiooutput", prefs.speakerId)}
-      <label className="check">
-        <input type="checkbox" checked={prefs.noiseSuppression} onChange={(e) => void call.setAudioProcessing({ noiseSuppression: e.target.checked })} />
-        Supressão de ruído do microfone
-      </label>
-      {prefs.noiseSuppression && (
-        <p className={`noise-status ${call.noiseStatus.kind}`} aria-live="polite">
-          {call.noiseStatus.kind === "on" && "Filtro forte de ruído: ativo. Só a sua voz sai para a sala."}
-          {call.noiseStatus.kind === "waiting" && "Filtro forte de ruído: liga quando o microfone abrir."}
-          {call.noiseStatus.kind === "unavailable" && `Filtro forte de ruído: não conseguiu ligar neste aparelho${call.noiseStatus.message ? ` (${call.noiseStatus.message})` : ""}. Está valendo só o filtro do navegador.`}
-        </p>
-      )}
-      {prefs.noiseSuppression && <GateControls />}
-      <MicTester />
-      <label className="check">
-        <input type="checkbox" checked={prefs.echoCancellation} onChange={(e) => void call.setAudioProcessing({ echoCancellation: e.target.checked })} />
-        Cancelamento de eco
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={prefs.pushToTalk} onChange={(e) => updateVoicePrefs({ pushToTalk: e.target.checked })} />
-        Falar só segurando uma tecla
-      </label>
-      {prefs.pushToTalk && (
-        <button type="button" className="small secondary" onClick={() => setCapturing(true)}>
-          {capturing ? "Aperte a nova tecla (Esc cancela)" : `Tecla de falar: ${keyLabel(prefs.pttKey)} (trocar)`}
-        </button>
-      )}
-      <label className="voice-select">
-        Fluidez da minha transmissão de tela
-        <select value={prefs.screenFps} onChange={(e) => updateVoicePrefs({ screenFps: Number(e.target.value) as 30 | 60 | 120 | 240 })}>
-          <option value={30}>30 fps: o mais leve</option>
-          <option value={60}>60 fps: recomendado</option>
-          <option value={120}>120 fps: precisa de PC e internet fortes</option>
-          <option value={240}>240 fps: experimental (nos testes entregou menos quadros)</option>
-        </select>
-      </label>
-      <p className="muted voice-hint">Vale na próxima vez que você compartilhar. A tela nunca passa dos Hz do seu monitor.</p>
-      {call.remotes.length > 0 && <strong className="voice-volumes-title">Volume de cada pessoa</strong>}
-      {call.remotes.map((p) => (
-        <label key={p.userId} className="voice-volume">
-          <span>{p.name}</span>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            aria-label={`Volume de ${p.name}`}
-            value={prefs.volumes[String(p.userId)] ?? 100}
-            onChange={(e) => call.setPersonVolume(p.userId, Number(e.target.value))}
-          />
-        </label>
-      ))}
-    </details>
+    <div className="modal-backdrop voice-settings-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+          <div className="modal voice-settings-modal" role="dialog" aria-modal="true" aria-label="Ajustes de voz" {...dialog}>
+            <header className="modal-head">
+              <div>
+                <h2>Ajustes de voz</h2>
+                <p className="muted">Dispositivos e som desta chamada.</p>
+              </div>
+              <button type="button" className="small secondary" onClick={onClose}>Fechar</button>
+            </header>
+            <section className="voice-settings-group" aria-label="Dispositivos">
+              <h3>Dispositivos</h3>
+              {select("Microfone", "audioinput", prefs.micId)}
+              {select("Câmera", "videoinput", prefs.camId)}
+              {canPickSpeaker && select("Saída de áudio", "audiooutput", prefs.speakerId)}
+            </section>
+            <section className="voice-settings-group" aria-label="Som">
+              <h3>Som</h3>
+              <label className="check">
+                <input type="checkbox" checked={prefs.noiseSuppression} onChange={(e) => void call.setAudioProcessing({ noiseSuppression: e.target.checked })} />
+                <span>Reduzir ruído de fundo</span>
+              </label>
+              {prefs.noiseSuppression && (
+                <p className={`noise-status ${call.noiseStatus.kind}`} aria-live="polite">
+                  {call.noiseStatus.kind === "on" && "Redução de ruído ativa."}
+                  {call.noiseStatus.kind === "waiting" && "Ativa quando o microfone abrir."}
+                  {call.noiseStatus.kind === "unavailable" && `Redução avançada indisponível neste aparelho${call.noiseStatus.message ? ` (${call.noiseStatus.message})` : ""}; o filtro do navegador continua ativo.`}
+                </p>
+              )}
+              <label className="check">
+                <input type="checkbox" checked={prefs.echoCancellation} onChange={(e) => void call.setAudioProcessing({ echoCancellation: e.target.checked })} />
+                <span>Cancelar eco</span>
+              </label>
+            </section>
+            <details className="voice-advanced">
+              <summary>Teste e sensibilidade do microfone</summary>
+              {prefs.noiseSuppression && <GateControls />}
+              <MicTester />
+            </details>
+            {call.remotes.length > 0 && (
+              <section className="voice-settings-group" aria-label="Volume das pessoas">
+                <h3>Volume das pessoas</h3>
+                {call.remotes.map((p) => (
+                  <label key={p.userId} className="voice-volume">
+                    <span>{p.name}</span>
+                    <input type="range" min={0} max={100} aria-label={`Volume de ${p.name}`} value={prefs.volumes[String(p.userId)] ?? 100} onChange={(e) => call.setPersonVolume(p.userId, Number(e.target.value))} />
+                  </label>
+                ))}
+              </section>
+            )}
+          </div>
+    </div>
   );
 }
 
