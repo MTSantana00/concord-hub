@@ -1,17 +1,23 @@
-import { AccessToken, RoomServiceClient } from "livekit-server-sdk";
+import { AccessToken } from "livekit-server-sdk";
 import { Router } from "express";
 import { logAction } from "../audit.js";
 import { requireAuth, type AuthConfig } from "../auth.js";
 import type { Db } from "../db.js";
 import type { Hub } from "../hub.js";
-import { callRoomName, httpUrlOf, roomName, type MediaConfig, type MediaPool } from "../mediaPool.js";
+import { timeoutLeft } from "../channelAccess.js";
+import { callRoomName, roomName, type MediaPool } from "../mediaPool.js";
 import { standing } from "../roles.js";
+import { realRoomService, type RoomServiceFactory } from "../voiceEject.js";
 
 export type { MediaConfig } from "../mediaPool.js";
+export type { RoomServiceFactory } from "../voiceEject.js";
 
-/** Quem derruba a ligação de mídia de uma pessoa (o LiveKit de verdade; os testes trocam por um falso). */
-export type RoomServiceFactory = (c: MediaConfig) => { removeParticipant(room: string, identity: string): Promise<unknown> };
-const realRoomService: RoomServiceFactory = (c) => new RoomServiceClient(httpUrlOf(c.url), c.apiKey, c.apiSecret);
+/**
+ * Prazo da chave do LiveKit. Ela só é conferida ao conectar: quem já está na sala não cai quando ela vence,
+ * porque o LiveKit manda ao cliente uma chave renovada enquanto ele estiver conectado (e o livekit-client usa
+ * essa chave nova para reconectar sozinho). Prazo curto limita o que uma chave vazada ou de quem foi tirado vale.
+ */
+export const VOICE_TOKEN_TTL = "10m";
 
 export { callRoomName, roomName } from "../mediaPool.js";
 
@@ -23,6 +29,8 @@ export { callRoomName, roomName } from "../mediaPool.js";
 export function voiceTokenRouter(db: Db, cfg: AuthConfig, hub: Hub, pool: MediaPool, makeRoomService: RoomServiceFactory = realRoomService) {
   const router = Router();
   router.use(requireAuth(cfg));
+  // quem tira alguém da sala à força (ban, expulsão, timeout, sessão encerrada) usa o mesmo RoomService
+  hub.voice.ejector.makeRoomService = makeRoomService;
 
   router.post("/token", async (req, res) => {
     const userId = res.locals.userId as number;
@@ -36,8 +44,13 @@ export function voiceTokenRouter(db: Db, cfg: AuthConfig, hub: Hub, pool: MediaP
       }
       room = callRoomName(dmId);
     } else if (Number.isInteger(channelId)) {
-      if (hub.voice.seatOf(userId)?.channelId !== channelId) {
+      const seat = hub.voice.seatOf(userId);
+      if (!seat || seat.channelId !== channelId) {
         res.status(403).json({ error: "Entre na sala de voz primeiro" });
+        return;
+      }
+      if (timeoutLeft(db, seat.serverId, userId) > 0) {
+        res.status(403).json({ error: "Você está em timeout neste servidor" });
         return;
       }
       room = roomName(channelId);
@@ -52,7 +65,7 @@ export function voiceTokenRouter(db: Db, cfg: AuthConfig, hub: Hub, pool: MediaP
     const token = new AccessToken(media.apiKey, media.apiSecret, {
       identity: String(userId),
       name: user.username,
-      ttl: "1h",
+      ttl: VOICE_TOKEN_TTL,
     });
     token.addGrant({
       room,
@@ -66,7 +79,8 @@ export function voiceTokenRouter(db: Db, cfg: AuthConfig, hub: Hub, pool: MediaP
 
   /**
    * POST /api/voice/kick { userId }: tira a pessoa da sala de voz em que está agora.
-   * Quem pode: dono e cargos com "expulsar e banir" do servidor da sala; ninguém tira o dono nem a si mesmo.
+   * Quem pode: dono e cargos com "expulsar e banir" do servidor da sala; ninguém tira o dono nem a si mesmo,
+   * e quem modera não tira outro que também modera (só o dono faz isso), como na expulsão do servidor.
    */
   router.post("/kick", async (req, res) => {
     const me = res.locals.userId as number;
@@ -81,24 +95,18 @@ export function voiceTokenRouter(db: Db, cfg: AuthConfig, hub: Hub, pool: MediaP
       res.status(403).json({ error: "Seu cargo não pode tirar pessoas da sala" });
       return;
     }
-    if (standing(db, seat.serverId, target)?.isOwner) {
+    const theirs = standing(db, seat.serverId, target);
+    if (theirs?.isOwner) {
       res.status(403).json({ error: "O dono do servidor não pode ser tirado da sala" });
       return;
     }
-    // O servidor da sala tem que ser lido ANTES de tirar a pessoa: ao sair, a sala pode sumir do pool
-    const room = roomName(seat.channelId);
-    const media = pool.configOf(pool.serverOf(room) ?? "fallback");
-    hub.voice.kick(target, me);
-    logAction(db, seat.serverId, me, "voice.kicked", target);
-    // Também derruba a ligação de mídia, se o servidor de mídia responder (sem ele, a chave de 1 h só vale até vencer)
-    try {
-      await Promise.race([
-        makeRoomService(media).removeParticipant(room, String(target)),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("timeout")), 2000)),
-      ]);
-    } catch {
-      // melhor esforço
+    if (!mine.isOwner && theirs?.permissions.has("kick_ban")) {
+      res.status(403).json({ error: "Só o dono pode tirar da sala quem também modera" });
+      return;
     }
+    const kicked = hub.voice.kick(target, me); // também derruba a ligação de mídia, no servidor de mídia DA SALA
+    logAction(db, seat.serverId, me, "voice.kicked", target);
+    await kicked?.ejected;
     res.status(204).end();
   });
 

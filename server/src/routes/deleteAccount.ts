@@ -48,6 +48,7 @@ export function deleteAccountRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDir:
     const files = db.prepare("SELECT id FROM messages WHERE user_id = ? AND (audio_ms IS NOT NULL OR att_name IS NOT NULL)").all(userId) as { id: number }[];
     const servers = db.prepare("SELECT server_id FROM members WHERE user_id = ?").all(userId) as { server_id: number }[];
 
+    void hub.voice.disconnectUser(userId); // sai da sala de voz e da chamada, inclusive no LiveKit
     hub.voice.leave(userId);
     hub.calls.hangupFor(userId);
     db.prepare("DELETE FROM users WHERE id = ?").run(userId);
