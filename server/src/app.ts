@@ -6,6 +6,8 @@ import { requireAuth, type AuthConfig } from "./auth.js";
 import { UsageMeter, type MeterOptions } from "./usage.js";
 import { PushService, type PushConfig, type Sender } from "./push.js";
 import { LIMITS, limiter } from "./rateLimit.js";
+import { LINK_PREVIEW_LIMIT } from "./linkPreview.js";
+import { serverOwnershipRouter } from "./routes/serverOwnership.js";
 import { uploadGate } from "./uploadGate.js";
 import { oauthRouter } from "./routes/oauth.js";
 import type { Providers } from "./oauth.js";
@@ -152,24 +154,25 @@ export function createApp({ db, offlineGraceMs, ringMs, audioDir, imagesDir, med
   app.post(["/api/channels/:id/messages/:messageId/reactions", "/api/dms/:id/messages/:messageId/reactions", "/api/channels/:id/messages/:messageId/vote"], auth, limiter(LIMITS.reactions, rateLimit));
 
   app.use("/api/push", pushRouter(authConfig, pushService));
-  app.use("/api/admin", adminRouter(db, authConfig, backupDir ?? join(tmpdir(), "concord-no-backups"), meter));
-  app.use("/api/auth/oauth", limiter(LIMITS.oauth, rateLimit), oauthRouter(db, authConfig, hub, { providers: oauth?.providers ?? {}, publicUrl: oauth?.publicUrl ?? null, inviteOnly: !!inviteOnly, setupCode }));
   const mail = new MailService(db, mailer, baseAuth.jwtSecret, oauth?.publicUrl ?? null);
+  app.use("/api/admin", adminRouter(db, authConfig, backupDir ?? join(tmpdir(), "concord-no-backups"), meter, mail, rateLimit));
+  app.use("/api/auth/oauth", limiter(LIMITS.oauth, rateLimit), oauthRouter(db, authConfig, hub, { providers: oauth?.providers ?? {}, publicUrl: oauth?.publicUrl ?? null, inviteOnly: !!inviteOnly, setupCode }));
   app.use("/api/auth", emailRouter(db, authConfig, mail));
   app.use("/api/auth", deleteAccountRouter(db, authConfig, hub, audioFolder, imagesFolder, mail));
   app.use("/api/auth", authRouter(db, authConfig, hub, inviteOnly, setupCode, mail));
-  app.use("/api/servers", serversRouter(db, authConfig, hub));
+  app.use("/api/servers", serversRouter(db, authConfig, hub, audioFolder));
   app.use("/api/servers", rolesRouter(db, authConfig, hub));
   app.use("/api/servers", serverProfileRouter(db, authConfig, hub, imagesFolder));
   app.use("/api/servers", serverInvitesRouter(db, authConfig, inviteLimit));
   app.use("/api/servers", moderationRouter(db, authConfig, hub));
+  app.use("/api/servers", serverOwnershipRouter(db, authConfig, hub, audioFolder, imagesFolder));
   app.use("/api/invites", invitesRouter(db, authConfig, hub));
   app.use("/api/channels", messagesRouter(db, authConfig, hub, audioFolder));
   app.use("/api/channels", pollsRouter(db, authConfig, hub));
   app.use("/api/dms", dmsRouter(db, authConfig, hub, audioFolder));
   app.use("/api/voice", voiceTokenRouter(db, authConfig, hub, mediaPool, makeRoomService));
   app.use("/api/profile", profileRouter(db, authConfig, hub, imagesFolder));
-  app.get("/api/link-preview", requireAuth(authConfig), async (req, res) => {
+  app.get("/api/link-preview", auth, limiter(LINK_PREVIEW_LIMIT, rateLimit), async (req, res) => {
     const raw = typeof req.query.url === "string" ? req.query.url : "";
     if (raw.length > 2000 || !parseTarget(raw)) {
       res.status(400).json({ error: "Link inválido" });

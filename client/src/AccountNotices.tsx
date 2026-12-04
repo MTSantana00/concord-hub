@@ -5,7 +5,7 @@ import { canNotify, enableNotifications, markNotifyAsked, notifyAsked, type Enab
 
 const POLICY_KEY = "concord.policy-seen";
 /** Sobe a cada mudança relevante na política de privacidade: quem já tem conta vê o aviso de novo. */
-export const POLICY_VERSION = "2026-11-04";
+export const POLICY_VERSION = "2026-12-03";
 
 function read(key: string): string | null {
   try {

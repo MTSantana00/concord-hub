@@ -18,7 +18,8 @@ export type AuditAction =
   | "role.deleted"
   | "message.deleted_by_mod"
   | "member.timeout"
-  | "member.timeout_cleared";
+  | "member.timeout_cleared"
+  | "server.transferred";
 
 /** Registra uma ação. `detail` é um texto curto e legível (nome do cargo, motivo etc.). */
 export function logAction(db: Db, serverId: number, actorId: number | null, action: AuditAction, targetId: number | null = null, detail = "") {

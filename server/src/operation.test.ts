@@ -127,7 +127,7 @@ describe("administração: backups", () => {
     const lista = (await ana.agent.get("/api/admin/backups")).body.backups;
     expect(lista.map((b: any) => b.name)).toEqual(["concord-20261030-120000.db"]);
 
-    const res = await ana.agent.get("/api/admin/backup").buffer(true).parse((r, cb) => {
+    const res = await ana.agent.post("/api/admin/backup").send({ password: "senha-bem-longa" }).buffer(true).parse((r, cb) => {
       const parts: Buffer[] = [];
       r.on("data", (c: Buffer) => parts.push(c));
       r.on("end", () => cb(null, Buffer.concat(parts)));
@@ -146,9 +146,9 @@ describe("administração: backups", () => {
 
   it("só a administradora: outro membro 403, sem login 401", async () => {
     const { app, beto } = await scenario();
-    expect((await beto.agent.get("/api/admin/backup")).status).toBe(403);
+    expect((await beto.agent.post("/api/admin/backup").send({ password: "senha-bem-longa" })).status).toBe(403);
     expect((await beto.agent.get("/api/admin/backups")).status).toBe(403);
-    expect((await request(app).get("/api/admin/backup")).status).toBe(401);
+    expect((await request(app).post("/api/admin/backup").send({ password: "x" })).status).toBe(401);
   });
 
   it("sem pasta de backups configurada a lista vem vazia (não quebra)", async () => {

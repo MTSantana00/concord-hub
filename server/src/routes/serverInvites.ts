@@ -3,7 +3,7 @@ import { Router } from "express";
 import { logAction } from "../audit.js";
 import { requireAuth, type AuthConfig } from "../auth.js";
 import type { Db } from "../db.js";
-import { invitesCounted } from "../joining.js";
+import { INVITE_TTL_DAYS, inviteExpired, invitesCounted } from "../joining.js";
 import { standing } from "../roles.js";
 
 interface InviteRow {
@@ -15,6 +15,8 @@ interface InviteRow {
   used_name: string | null;
   used_at: string | null;
   revoked_at: string | null;
+  expires_at: string | null;
+  creator_member: number;
 }
 
 const toInvite = (r: InviteRow) => ({
@@ -23,7 +25,9 @@ const toInvite = (r: InviteRow) => ({
   createdAt: r.created_at,
   usedBy: r.used_by === null ? null : { id: r.used_by, username: r.used_name ?? "(conta removida)" },
   usedAt: r.used_at,
-  status: r.revoked_at ? "revoked" : r.used_by !== null ? "used" : "pending",
+  expiresAt: r.used_by === null ? r.expires_at : null,
+  // pendente de quem não está mais no servidor (expulso, banido ou saiu) conta como revogado
+  status: r.revoked_at || (r.used_by === null && !r.creator_member) ? "revoked" : r.used_by !== null ? "used" : inviteExpired(r.expires_at) ? "expired" : "pending",
 });
 
 /**
@@ -57,9 +61,10 @@ export function serverInvitesRouter(db: Db, cfg: AuthConfig, limit: number) {
       return;
     }
     const code = randomBytes(8).toString("base64url");
-    db.prepare("INSERT INTO invites (code, server_id, created_by) VALUES (?, ?, ?)").run(code, serverId, userId);
+    const expiresAt = new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+    db.prepare("INSERT INTO invites (code, server_id, created_by, expires_at) VALUES (?, ?, ?, ?)").run(code, serverId, userId, expiresAt);
     logAction(db, serverId, userId, "invite.created", null, "");
-    res.status(201).json({ code, ...quota(userId) });
+    res.status(201).json({ code, expiresAt, ...quota(userId) });
   });
 
   /** Os meus convites; quem pode gerenciar convites vê os de todos do servidor. */
@@ -78,7 +83,9 @@ export function serverInvitesRouter(db: Db, cfg: AuthConfig, limit: number) {
     }
     const rows = db
       .prepare(
-        `SELECT i.code, i.created_by, c.username AS creator, i.created_at, i.used_by, u.username AS used_name, i.used_at, i.revoked_at
+        `SELECT i.code, i.created_by, c.username AS creator, i.created_at, i.used_by, u.username AS used_name, i.used_at, i.revoked_at, i.expires_at,
+                (EXISTS (SELECT 1 FROM members m WHERE m.server_id = i.server_id AND m.user_id = i.created_by)
+                 OR EXISTS (SELECT 1 FROM servers s WHERE s.id = i.server_id AND s.owner_id = i.created_by)) AS creator_member
          FROM invites i JOIN users c ON c.id = i.created_by LEFT JOIN users u ON u.id = i.used_by
          WHERE i.server_id = ? ${all ? "" : "AND i.created_by = ?"}
          ORDER BY i.created_at DESC, i.rowid DESC LIMIT 200`,

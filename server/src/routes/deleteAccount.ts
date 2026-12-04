@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { Router } from "express";
 import { COOKIE_NAME, cookieOptions, requireAuth, type AuthConfig } from "../auth.js";
-import { removeAudioFile } from "../audioFiles.js";
+import { anonymizeAuditFor, messageFileIds, purgeDanglingState, removeMessageFiles } from "../dataCleanup.js";
 import type { Db } from "../db.js";
 import type { Hub } from "../hub.js";
 import { removeImage } from "../images.js";
@@ -38,23 +38,36 @@ export function deleteAccountRouter(db: Db, cfg: AuthConfig, hub: Hub, mediaDir:
       res.status(403).json({ error: "A administradora da plataforma não pode excluir a conta por aqui." });
       return;
     }
-    const owned = db.prepare("SELECT name FROM servers WHERE owner_id = ? ORDER BY name").all(userId) as { name: string }[];
+    const owned = db.prepare("SELECT id, name FROM servers WHERE owner_id = ? ORDER BY name").all(userId) as { id: number; name: string }[];
     if (owned.length > 0) {
-      res.status(409).json({ error: `Você é dona ou dono de: ${owned.map((s) => s.name).join(", ")}. Apague esses servidores antes de excluir a conta.` });
+      res.status(409).json({
+        error: `Você é dona ou dono de: ${owned.map((s) => s.name).join(", ")}. Passe a posse para outro membro ou apague esses servidores antes de excluir a conta.`,
+        ownedServers: owned.map((s) => ({ id: s.id, name: s.name })),
+      });
       return;
     }
 
     // o que precisa sair do disco e quem precisa saber, anotado antes de o banco esquecer
-    const files = db.prepare("SELECT id FROM messages WHERE user_id = ? AND (audio_ms IS NOT NULL OR att_name IS NOT NULL)").all(userId) as { id: number }[];
+    // os arquivos dela e também os das conversas diretas dela (a conversa inteira some para os dois lados)
+    const files = messageFileIds(db, "user_id = ? OR dm_id IN (SELECT id FROM dm_conversations WHERE user_a = ? OR user_b = ?)", userId, userId, userId);
     const servers = db.prepare("SELECT server_id FROM members WHERE user_id = ?").all(userId) as { server_id: number }[];
 
     hub.voice.leave(userId);
     hub.calls.hangupFor(userId);
-    db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+    db.exec("BEGIN");
+    try {
+      anonymizeAuditFor(db, userId); // no log de moderação fica só "conta removida"
+      db.prepare("DELETE FROM users WHERE id = ?").run(userId);
+      purgeDanglingState(db); // marcas de leitura e silenciamentos das conversas diretas apagadas (inclusive do outro lado)
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
     hub.dropUser(userId);
     for (const { server_id } of servers) hub.publishToServer(server_id, { type: "member.removed", serverId: server_id, userId, reason: "left" });
 
-    await Promise.all([...files.map((f) => removeAudioFile(mediaDir, f.id)), removeImage(imagesDir, "avatar", userId)]);
+    await Promise.all([removeMessageFiles(mediaDir, files), removeImage(imagesDir, "avatar", userId)]);
     if (row.email && mail?.enabled) void mail.notify(row.email, templates.accountDeleted(row.username));
 
     const { maxAge: _maxAge, ...clearOptions } = cookieOptions(cfg);
