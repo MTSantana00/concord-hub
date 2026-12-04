@@ -20,7 +20,7 @@ import { AccountSettings } from "./Account";
 import { useServerAccess } from "./access";
 import { CallBanner, useCalls } from "./Calls";
 import { useIdleLeave } from "./idleLeave";
-import { VideoGrid, VoiceBar, VoiceHandoff, VoiceParticipants, VoicePanel, useVoice, useVoiceCall } from "./VoiceChannel";
+import { VideoGrid, VoiceBar, VoiceHandoff, VoiceParticipants, VoicePanel, audioModeOf, useVoice, useVoiceCall, type AudioMode } from "./VoiceChannel";
 import { useDialog } from "./useDialog";
 
 function useMediaQuery(query: string) {
@@ -52,7 +52,14 @@ export interface Channel {
   topic?: string;
   /** Cargos que enxergam o canal privado (só chega para quem gerencia canais). */
   roleIds?: number[];
+  /** Canal de voz: "musica" desliga os filtros e manda o som em alta qualidade para todos nele. Ausente = "voz". */
+  audioMode?: AudioMode;
+  /** O mesmo, se vier com o nome da coluna. */
+  audio_mode?: AudioMode;
 }
+
+/** Ícone do canal de voz: nota musical no canal de música. */
+export const voiceIcon = (c: Channel | undefined) => (audioModeOf(c) === "musica" ? "🎵" : "🔊");
 
 export interface ServerInfo {
   id: number;
@@ -412,7 +419,8 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
       : voice.myRoomId !== null
         ? ({ kind: "channel", id: voice.myRoomId } as const)
         : null;
-  const call = useVoiceCall(callTarget);
+  const myRoom = voice.myRoomId !== null ? servers.flatMap((s) => s.channels).find((c) => c.id === voice.myRoomId) : undefined;
+  const call = useVoiceCall(callTarget, audioModeOf(myRoom));
   // Sala de voz parada por 10 minutos (sozinho, mutado sem nada para assistir, ou todos calados): sai sozinho e economiza os minutos do plano
   const idle = useIdleLeave({
     enabled: callTarget?.kind === "channel" && call.status === "connected",
@@ -462,8 +470,8 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
     const n = notify.count("dm", d.id);
     return { unread: sum.unread + n.unread, mentions: sum.mentions + n.mentions };
   }, { unread: 0, mentions: 0 });
-  const myRoomName = servers.flatMap((s) => s.channels).find((c) => c.id === voice.myRoomId)?.name ?? "";
-  const barTitle = callTarget?.kind === "dm" ? `📞 ${calls.call?.peer.username ?? ""}` : `🔊 ${myRoomName}`;
+  const myRoomName = myRoom?.name ?? "";
+  const barTitle = callTarget?.kind === "dm" ? `📞 ${calls.call?.peer.username ?? ""}` : `${voiceIcon(myRoom)} ${myRoomName}`;
 
   /** Canais agrupados: primeiro os sem categoria, depois cada categoria (vazia só aparece para quem gerencia). */
   const groups: { category: { id: number; name: string } | null; channels: Channel[] }[] = selected
@@ -519,10 +527,10 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
         type="button"
         className={`channel${c.id === channel?.id ? " active" : ""}${c.type !== "voice" && notify.count("channel", c.id).unread > 0 && !notify.isMuted("channel", c.id) ? " has-unread" : ""}`}
         aria-current={c.id === channel?.id ? "true" : undefined}
-        title={[c.private ? "Privado" : "", c.readOnly ? "Somente leitura" : ""].filter(Boolean).join(" · ") || undefined}
+        title={[c.type === "voice" && audioModeOf(c) === "musica" ? "Canal de música" : "", c.private ? "Privado" : "", c.readOnly ? "Somente leitura" : ""].filter(Boolean).join(" · ") || undefined}
         onClick={() => setChannelId(c.id)}
       >
-        {c.type === "voice" ? `🔊 ${c.name}` : `# ${c.name}`}
+        {c.type === "voice" ? `${voiceIcon(c)} ${c.name}` : `# ${c.name}`}
         {flags(c)}
         {c.type !== "voice" && <Badge count={notify.count("channel", c.id)} muted={notify.isMuted("channel", c.id)} />}
       </button>
@@ -566,7 +574,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
         </button>
         <div className="mobile-title">
-          <strong>{inDms ? (dm ? `@${dm.user.username}` : "Mensagens diretas") : channel ? (channel.type === "voice" ? `🔊 ${channel.name}` : `# ${channel.name}`) : "Concord Hub"}</strong>
+          <strong>{inDms ? (dm ? `@${dm.user.username}` : "Mensagens diretas") : channel ? (channel.type === "voice" ? `${voiceIcon(channel)} ${channel.name}` : `# ${channel.name}`) : "Concord Hub"}</strong>
           {!inDms && selected && <span className="muted">{selected.name}</span>}
         </div>
         {!inDms && selected && !showCreate && (
@@ -810,6 +818,7 @@ export function Workspace({ inviteCode = null }: { inviteCode?: string | null })
           <VoicePanel
             key={channel.id}
             name={channel.name}
+            music={audioModeOf(channel) === "musica"}
             participants={voice.rooms[channel.id] ?? []}
             speaking={voice.myRoomId === channel.id ? call.speaking : []}
             muted={voice.myRoomId === channel.id ? call.mutedUsers : []}

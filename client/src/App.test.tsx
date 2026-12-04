@@ -30,6 +30,7 @@ const livekit = vi.hoisted(() => {
         return this.pubs[source];
       },
       setMicrophoneEnabled: vi.fn(async (_on: boolean) => {}),
+      unpublishTrack: vi.fn(async (_track: unknown, _stop?: boolean) => undefined),
       setCameraEnabled: vi.fn(async (_on: boolean) => {}),
       setScreenShareEnabled: vi.fn(async (_on: boolean, _capture?: unknown, _publish?: unknown) => {}),
     };
@@ -73,6 +74,7 @@ vi.mock("livekit-client", () => ({
     ParticipantDisconnected: "participantDisconnected",
   },
   Track: { Kind: { Audio: "audio", Video: "video" }, Source: { Camera: "camera", ScreenShare: "screen_share", Microphone: "microphone", ScreenShareAudio: "screen_share_audio" } },
+  AudioPresets: { music: { maxBitrate: 48_000 }, musicHighQualityStereo: { maxBitrate: 128_000 } },
 }));
 
 /** WebSocket falso: o teste controla quando abre, fecha e recebe eventos. */
@@ -4889,5 +4891,182 @@ describe("rotas novas do servidor: prévia do convite, DM só leitura e limites 
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Nas últimas 24 horas você ainda pode enviar 2 KB (o limite é de 150 MB, somando arquivos e áudios), e este arquivo tem 5 KB.",
     );
+  });
+});
+
+describe("canal de música: o dono marca o canal de voz e todos nele usam som cru em alta qualidade", () => {
+  const servidor = (modo: "voz" | "musica") => ({
+    id: 7,
+    name: "Aulas de Guitarra",
+    ownerId: 1,
+    channels: [
+      { id: 3, name: "geral", type: "text" },
+      { id: 4, name: "palco", type: "voice", audioMode: modo },
+      { id: 5, name: "conversa", type: "voice", audioMode: "voz" },
+    ],
+  });
+  let modo: "voz" | "musica" = "musica";
+  const base = (extra: Record<string, Handler> = {}) => ({
+    "GET /api/auth/me": () => ({ status: 200, body: { user: ana } }),
+    "GET /api/servers": () => ({ status: 200, body: { servers: [servidor(modo)] } }),
+    ...extra,
+  });
+  const sala = () => livekit.FakeRoom.instances.at(-1)!;
+  const icone = () => (modo === "musica" ? "🎵" : "🔊");
+  /** Entra na sala "palco" (id 4) e espera conectar; devolve a barra de voz. */
+  async function entrar(canal = 4, nome = "palco") {
+    const botao = await screen.findByRole("button", { name: canal === 4 ? `${icone()} ${nome}` : `🔊 ${nome}` });
+    fireEvent.click(botao);
+    fireEvent.click(await screen.findByRole("button", { name: "Entrar na sala" }));
+    act(() => FakeWebSocket.instances[0].emit({ type: "voice.joined", serverId: 7, channelId: canal, user: { id: 1, username: "ana" } }));
+    const barra = await screen.findByRole("group", { name: "Chamada de voz" });
+    await vi.waitFor(() => expect(within(barra).getByText("Voz conectada")).toBeTruthy());
+    return barra;
+  }
+  const faixaComFiltro = () => {
+    let processor: unknown;
+    const setProcessor = vi.fn(async (p: unknown) => {
+      processor = p;
+    });
+    return { audioTrack: { setProcessor, stopProcessor: vi.fn(async () => { processor = undefined; }), getProcessor: () => processor }, track: {}, setProcessor };
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    resetVoicePrefs();
+    modo = "musica";
+  });
+
+  it("no canal de música: sem filtro, captura crua em estéreo e publicação em alta qualidade; ajustes de voz desativados e intocados", async () => {
+    localStorage.setItem("concord.voice", JSON.stringify({ noiseSuppression: true, echoCancellation: true }));
+    resetVoicePrefs();
+    const antes = localStorage.getItem("concord.voice");
+    stubApi(base());
+    render(<App />);
+    const botao = await screen.findByRole("button", { name: "🎵 palco" });
+    expect(botao.title).toBe("Canal de música");
+    const barra = await entrar();
+    expect(sala().options.audioCaptureDefaults).toEqual({ noiseSuppression: false, autoGainControl: false, echoCancellation: false, voiceIsolation: false, channelCount: { ideal: 2 } });
+    expect(sala().options.publishDefaults).toEqual({ audioPreset: { maxBitrate: 128_000 }, dtx: false, red: true });
+    expect(sala().localParticipant.setMicrophoneEnabled).toHaveBeenCalledWith(true);
+
+    // a faixa do microfone existe e não tem filtro: nem a entrada nem o vigia (2 s) ligam o filtro
+    const mic = faixaComFiltro();
+    sala().localParticipant.pubs.microphone = mic;
+    await new Promise((r) => setTimeout(r, 2300));
+    expect(mic.setProcessor).not.toHaveBeenCalled();
+
+    await userEvent.click(within(barra).getByText("⚙ Ajustes de voz"));
+    const ajustes = within(await screen.findByRole("dialog", { name: "Ajustes de voz" }));
+    expect(ajustes.getByText("Canal de música: filtros desligados. Use fone para não dar eco.")).toBeTruthy();
+    const ruido = ajustes.getByLabelText("Supressão de ruído do microfone") as HTMLInputElement;
+    const eco = ajustes.getByLabelText("Cancelamento de eco") as HTMLInputElement;
+    expect([ruido.disabled, ruido.checked, eco.disabled, eco.checked]).toEqual([true, false, true, false]);
+    expect(ajustes.queryByText(/Filtro forte de ruído/)).toBeNull();
+    await userEvent.click(ruido);
+    expect(mic.setProcessor).not.toHaveBeenCalled();
+    expect(localStorage.getItem("concord.voice")).toBe(antes); // as preferências de voz da pessoa continuam valendo nos outros canais
+  }, 10_000);
+
+  it("no canal de voz normal tudo continua como antes: filtro ligado e publicação padrão do LiveKit", async () => {
+    stubApi(base());
+    render(<App />);
+    await entrar(5, "conversa");
+    expect(sala().options.audioCaptureDefaults).toEqual({ noiseSuppression: true, echoCancellation: true });
+    expect(sala().options.publishDefaults).toBeUndefined();
+    const mic = faixaComFiltro();
+    sala().localParticipant.pubs.microphone = mic;
+    await vi.waitFor(() => expect(mic.setProcessor).toHaveBeenCalledWith(expect.objectContaining({ name: "concord-noise-suppression" })), { timeout: 5000 });
+    expect(screen.getByRole("button", { name: "🔊 conversa" })).toBeTruthy();
+  });
+
+  it("trocar de canal (música ↔ voz) refaz a captura e a publicação do microfone", async () => {
+    stubApi(base());
+    render(<App />);
+    await entrar(4, "palco");
+    expect(sala().options.publishDefaults).toMatchObject({ dtx: false });
+    await entrar(5, "conversa");
+    await vi.waitFor(() => expect(livekit.FakeRoom.instances).toHaveLength(2));
+    expect(sala().options.publishDefaults).toBeUndefined();
+    expect(sala().options.audioCaptureDefaults).toEqual({ noiseSuppression: true, echoCancellation: true });
+    await entrar(4, "palco");
+    await vi.waitFor(() => expect(livekit.FakeRoom.instances).toHaveLength(3));
+    expect(sala().options.publishDefaults).toEqual({ audioPreset: { maxBitrate: 128_000 }, dtx: false, red: true });
+  });
+
+  it("o dono muda o modo com gente na sala: o microfone é remontado no modo novo, sem sair da sala", async () => {
+    modo = "voz";
+    stubApi(base());
+    render(<App />);
+    await entrar(4, "palco");
+    const lp = sala().localParticipant;
+    const voz = faixaComFiltro();
+    lp.pubs.microphone = voz;
+    await vi.waitFor(() => expect(voz.setProcessor).toHaveBeenCalled(), { timeout: 5000 });
+    lp.setMicrophoneEnabled.mockClear();
+
+    modo = "musica"; // o servidor avisa a mudança em tempo real e a lista é recarregada
+    const musica = faixaComFiltro();
+    lp.unpublishTrack.mockImplementationOnce(async () => {
+      lp.pubs.microphone = musica; // a faixa nova nasce ao ligar de novo
+      return undefined;
+    });
+    act(() => FakeWebSocket.instances[0].emit({ type: "channels.changed", serverId: 7 }));
+    await screen.findByRole("button", { name: "🎵 palco" });
+    await vi.waitFor(() => expect(lp.unpublishTrack).toHaveBeenCalledWith(voz.track, true));
+    await vi.waitFor(() => expect(lp.setMicrophoneEnabled).toHaveBeenCalledWith(true));
+    expect(livekit.FakeRoom.instances).toHaveLength(1); // não saiu da sala
+    expect(sala().options.audioCaptureDefaults).toMatchObject({ noiseSuppression: false, autoGainControl: false, echoCancellation: false, channelCount: { ideal: 2 } });
+    expect(sala().options.publishDefaults).toMatchObject({ audioPreset: { maxBitrate: 128_000 }, dtx: false, red: true });
+    await new Promise((r) => setTimeout(r, 2300));
+    expect(musica.setProcessor).not.toHaveBeenCalled(); // o vigia não religa o filtro no canal de música
+
+    modo = "voz";
+    const deNovo = faixaComFiltro();
+    lp.unpublishTrack.mockImplementationOnce(async () => {
+      lp.pubs.microphone = deNovo;
+      return undefined;
+    });
+    act(() => FakeWebSocket.instances[0].emit({ type: "channels.changed", serverId: 7 }));
+    await vi.waitFor(() => expect(deNovo.setProcessor).toHaveBeenCalledWith(expect.objectContaining({ name: "concord-noise-suppression" })));
+    expect(sala().options.audioCaptureDefaults).toMatchObject({ noiseSuppression: true, echoCancellation: true, autoGainControl: true });
+    expect(sala().options.audioCaptureDefaults.channelCount).toBeUndefined();
+    expect(sala().options.publishDefaults).toMatchObject({ audioPreset: { maxBitrate: 48_000 }, dtx: true, red: true });
+  }, 15_000);
+
+  it("configurações do canal: só canal de voz tem a opção de música, e salvar manda audioMode", async () => {
+    modo = "voz";
+    const calls = stubApi(
+      base({
+        "GET /api/servers/7/roles": () => ({ status: 200, body: { roles: [], permissions: [], me: { isOwner: true, roleId: null, permissions: [] } } }),
+        "PATCH /api/servers/7/channels/4": () => ({ status: 200, body: { channel: {} } }),
+      }),
+    );
+    render(<App />);
+    await userEvent.click(await screen.findByLabelText("Configurar canal geral"));
+    let janela = within(await screen.findByRole("dialog", { name: "Configurar canal geral" }));
+    expect(janela.queryByLabelText(/Canal de música/)).toBeNull();
+    await userEvent.click(janela.getByRole("button", { name: "Fechar" }));
+
+    await userEvent.click(await screen.findByLabelText("Configurar canal palco"));
+    janela = within(await screen.findByRole("dialog", { name: "Configurar canal palco" }));
+    const opcao = janela.getByLabelText("Canal de música (sem filtro de ruído, som em alta qualidade, use fone)") as HTMLInputElement;
+    expect(opcao.checked).toBe(false);
+    await userEvent.click(opcao);
+    await userEvent.click(janela.getByRole("button", { name: "Salvar" }));
+    await vi.waitFor(() => expect(calls.some((c) => c.key === "PATCH /api/servers/7/channels/4")).toBe(true));
+    expect(calls.find((c) => c.key === "PATCH /api/servers/7/channels/4")?.body).toMatchObject({ audioMode: "musica" });
+  });
+
+  it("quem não gerencia canais não vê a configuração; o painel do canal avisa para usar fone", async () => {
+    stubApi({
+      "GET /api/auth/me": () => ({ status: 200, body: { user: { id: 2, username: "beto" } } }),
+      "GET /api/servers": () => ({ status: 200, body: { servers: [servidor("musica")] } }),
+    });
+    render(<App />);
+    await userEvent.click(await screen.findByRole("button", { name: "🎵 palco" }));
+    expect(screen.queryByLabelText("Configurar canal palco")).toBeNull();
+    expect(await screen.findByRole("heading", { name: "🎵 palco" })).toBeTruthy();
+    expect(screen.getByText(/Canal de música: sem filtro de ruído e com som em alta qualidade. Use fone/)).toBeTruthy();
   });
 });
