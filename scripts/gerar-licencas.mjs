@@ -32,6 +32,14 @@ for (const workspace of ["client", "server"]) {
   const json = JSON.parse(readFileSync(join(root, workspace, "package.json"), "utf8"));
   for (const dep of Object.keys(json.dependencies ?? {})) visit(dep, join(root, workspace));
 }
+// código de terceiros que não vem do npm (compilado aqui, em client/src/vendor/<nome>/, com origem.json e as licenças)
+const vendorDir = join(root, "client/src/vendor");
+if (existsSync(vendorDir)) {
+  for (const name of readdirSync(vendorDir).sort()) {
+    const file = join(vendorDir, name, "origem.json");
+    if (existsSync(file)) packages.set(file, JSON.parse(readFileSync(file, "utf8")));
+  }
+}
 
 const MIT_TEXT = (author) => `The MIT License (MIT) — texto padrão, autoria declarada no package.json do pacote
 

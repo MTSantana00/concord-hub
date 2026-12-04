@@ -189,19 +189,22 @@ function cameraError(err: unknown): string {
 }
 
 /** Situação do filtro forte de ruído: ligado, desligado ou sem conseguir ligar (com o motivo, para a pessoa poder me contar). */
-export type NoiseStatus = { kind: "on" | "off" | "unavailable" | "waiting"; message?: string };
+export type NoiseStatus = { kind: "on" | "off" | "unavailable" | "waiting"; message?: string; engine?: NoiseEngine };
 type FaixaMic = { setProcessor?: (p: unknown) => Promise<void>; stopProcessor?: () => Promise<void>; getProcessor?: () => unknown };
+/** Qual filtro está ligado na faixa: o completo (DeepFilterNet) ou o leve (enquanto baixa, ou em aparelho lento). */
+type NoiseEngine = "deepfilter" | "leve";
+const engineOf = (track: FaixaMic): NoiseEngine | undefined => (track.getProcessor?.() as { engine?: NoiseEngine } | undefined)?.engine;
 
-/** Liga ou desliga o filtro forte de ruído (RNNoise) na faixa do microfone. Se o aparelho não suportar, a voz segue com o filtro do navegador. */
+/** Liga ou desliga o filtro forte de ruído (DeepFilterNet3) na faixa do microfone. Se o aparelho não suportar, a voz segue com o filtro do navegador. */
 async function syncNoiseFilter(track: FaixaMic | undefined, on: boolean): Promise<NoiseStatus> {
   if (!track) return { kind: on ? "waiting" : "off" };
   if (!track.setProcessor) return { kind: on ? "unavailable" : "off", message: on ? "esta versão do navegador não aceita filtros" : undefined };
   try {
     if (on) {
-      if (track.getProcessor?.()) return { kind: "on" };
+      if (track.getProcessor?.()) return { kind: "on", engine: engineOf(track) };
       const { createNoiseProcessor } = await import("./noiseProcessor");
       await track.setProcessor(createNoiseProcessor());
-      return { kind: "on" };
+      return { kind: "on", engine: engineOf(track) };
     }
     await track.stopProcessor?.();
     return { kind: "off" };
@@ -672,7 +675,9 @@ export function useVoiceCall(target: { kind: "channel" | "dm"; id: number } | nu
       if (!track?.setProcessor) return;
       if (track.getProcessor?.()) {
         failures = 0;
-        setNoiseStatus((st) => (st.kind === "on" ? st : { kind: "on" }));
+        // o filtro completo termina de baixar depois de ligar o leve: o aviso acompanha a troca
+        const engine = engineOf(track);
+        setNoiseStatus((st) => (st.kind === "on" && st.engine === engine ? st : { kind: "on", engine }));
         return;
       }
       if (failures >= 3 && failures % 5 !== 0) {
@@ -895,7 +900,10 @@ function VoiceSettings({ call }: { call: ReturnType<typeof useVoiceCall> }) {
       </label>
       {prefs.noiseSuppression && (
         <p className={`noise-status ${call.noiseStatus.kind}`} aria-live="polite">
-          {call.noiseStatus.kind === "on" && "Filtro forte de ruído: ativo. Só a sua voz sai para a sala."}
+          {call.noiseStatus.kind === "on" &&
+            (call.noiseStatus.engine === "leve"
+              ? "Filtro forte de ruído: ativo, no modo leve (o completo ainda está baixando ou este aparelho é lento para ele)."
+              : "Filtro forte de ruído: ativo. Só a sua voz sai para a sala.")}
           {call.noiseStatus.kind === "waiting" && "Filtro forte de ruído: liga quando o microfone abrir."}
           {call.noiseStatus.kind === "unavailable" && `Filtro forte de ruído: não conseguiu ligar neste aparelho${call.noiseStatus.message ? ` (${call.noiseStatus.message})` : ""}. Está valendo só o filtro do navegador.`}
         </p>
