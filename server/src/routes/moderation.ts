@@ -70,7 +70,7 @@ export function moderationRouter(db: Db, cfg: AuthConfig, hub: Hub) {
     return true;
   }
 
-  /** Tira a pessoa do servidor e avisa todo mundo (inclusive ela). */
+  /** Tira a pessoa do servidor e avisa todo mundo (inclusive ela). Na voz, sai da sala e a ligação no LiveKit cai. */
   function remove(serverId: number, userId: number, reason: "kicked" | "banned" | "left") {
     db.prepare("DELETE FROM members WHERE server_id = ? AND user_id = ?").run(serverId, userId);
     hub.voice.removeFromServer(userId, serverId);
@@ -114,6 +114,7 @@ export function moderationRouter(db: Db, cfg: AuthConfig, hub: Hub) {
     const until = raw === 0 ? null : Date.now() + raw * 60_000;
     db.prepare("UPDATE members SET timeout_until = ? WHERE server_id = ? AND user_id = ?").run(until, serverId, targetId);
     hub.publishToServer(serverId, { type: "member.timeout", serverId, userId: targetId, timeoutUntil: until });
+    if (until !== null) hub.voice.timedOut(targetId, serverId, res.locals.userId as number); // em timeout não fica na voz
     const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, MAX_REASON) : "";
     logAction(db, serverId, res.locals.userId as number, until === null ? "member.timeout_cleared" : "member.timeout", targetId, until === null ? "" : [`${raw} min`, reason].filter(Boolean).join(": "));
     res.json({ timeoutUntil: until });
